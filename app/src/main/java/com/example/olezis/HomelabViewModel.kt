@@ -1,0 +1,560 @@
+package com.example.olezis
+
+import android.app.Application
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.time.Duration.Companion.seconds
+
+data class HostHistory(
+    val cpu: List<Float> = List(30) { 0f },
+    val ram: List<Float> = List(30) { 0f },
+    val disk: List<Float> = List(30) { 0f },
+    val net: List<Float> = List(30) { 0f },
+    val gpu: List<Float> = List(30) { 0f }
+)
+
+data class AppUpdateInfo(
+    val version: String,
+    val notes: String,
+    val apkUrl: String
+)
+
+class HomelabViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        const val GITHUB_REPO = "aralez05/Olezis"
+    }
+
+    private val prefs = application.getSharedPreferences("homelab_prefs", Context.MODE_PRIVATE)
+
+    var baseUrl by mutableStateOf(prefs.getString("base_url", "http://100.x.x.x:5050/") ?: "http://100.x.x.x:5050/")
+        private set
+
+    var apiKey by mutableStateOf(prefs.getString("api_key", "") ?: "")
+        private set
+
+    var status by mutableStateOf<StatusResponse?>(null)
+        private set
+
+    var baseHistory by mutableStateOf(HostHistory())
+        private set
+
+    var torreHistory by mutableStateOf(HostHistory())
+        private set
+
+    var kavitaFiles by mutableStateOf<List<KavitaFile>>(emptyList())
+        private set
+
+    var loadingService by mutableStateOf<String?>(null)
+        private set
+
+    var isLoadingFiles by mutableStateOf(false)
+        private set
+
+    var errorMessage by mutableStateOf<String?>(null)
+        private set
+
+    var snackbarMessage by mutableStateOf<String?>(null)
+        private set
+
+    // Estado de Consola SSH Interactiva
+    var terminalOutput by mutableStateOf("Selecciona servidor y usuario (ej. usuario, archbase, mcuser) y pulsa Conectar.\n")
+        private set
+
+    var isTerminalConnected by mutableStateOf(false)
+        private set
+
+    // Instrucciones y comandos separados de TigerVNC
+    var vncInstructions by mutableStateOf<String?>(null)
+    var vncSshCommand by mutableStateOf<String?>(null)
+    var vncAddress by mutableStateOf<String?>(null)
+
+    // Estado del sistema de actualizaciones desde GitHub
+    var availableUpdate by mutableStateOf<AppUpdateInfo?>(null)
+        private set
+    var isCheckingUpdate by mutableStateOf(false)
+        private set
+    var updateDownloadProgress by mutableStateOf<Float?>(null)
+        private set
+    var downloadedApkFile by mutableStateOf<File?>(null)
+        private set
+
+    var currentUser by mutableStateOf(prefs.getString("username", "admin") ?: "admin")
+        private set
+
+    var allowedTabs by mutableStateOf(
+        prefs.getString("allowed_tabs", "monitor,servicios,consola,vnc,kavita")
+            ?.split(",")
+            ?.filter { it.isNotBlank() }
+            ?: listOf("monitor", "servicios")
+    )
+        private set
+
+    private var activeWebSocket: WebSocket? = null
+
+    init {
+        // Verifica actualizaciones en GitHub al abrir la app
+        checkForUpdates(silent = true)
+
+        viewModelScope.launch {
+            while (isActive) {
+                if (apiKey.isNotBlank()) {
+                    refreshStatus(silent = true)
+                }
+                delay(3.seconds)
+            }
+        }
+    }
+
+    private fun appendPoint(list: List<Float>, value: Float): List<Float> {
+        return (list.drop(1) + value.coerceIn(0f, 100f))
+    }
+
+    fun saveConfig(newUrl: String, newKey: String) {
+        val formattedUrl = newUrl.trim().let { if (it.endsWith("/")) it else "$it/" }
+        val cleanKey = newKey.trim()
+        baseUrl = formattedUrl
+        apiKey = cleanKey
+        prefs.edit()
+            .putString("base_url", formattedUrl)
+            .putString("api_key", cleanKey)
+            .apply()
+        refreshStatus()
+        refreshKavitaFiles()
+    }
+
+    fun refreshStatus(silent: Boolean = false) {
+        if (apiKey.isBlank()) {
+            if (!silent) {
+                errorMessage = "Configura tu API Key en el icono de ajustes arriba a la derecha."
+            }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val service = ApiClient.getService(baseUrl)
+
+                try {
+                    val me = service.getMe(apiKey)
+                    currentUser = me.username
+                    allowedTabs = me.tabs
+                    prefs.edit()
+                        .putString("username", me.username)
+                        .putString("allowed_tabs", me.tabs.joinToString(","))
+                        .apply()
+                } catch (_: Exception) { }
+
+                val res = service.getStatus(apiKey)
+                status = res
+                errorMessage = null
+
+                val b = res.archbase
+                val bRamPct = (b.ram_used_mb.toFloat() / b.ram_total_mb.coerceAtLeast(1)) * 100f
+                val bNetPct = ((b.net_rx_kbps + b.net_tx_kbps).toFloat() / 50f).coerceIn(0f, 100f)
+                baseHistory = baseHistory.copy(
+                    cpu = appendPoint(baseHistory.cpu, b.cpu_percent.toFloat()),
+                    ram = appendPoint(baseHistory.ram, bRamPct),
+                    net = appendPoint(baseHistory.net, bNetPct)
+                )
+
+                val t = res.arch2
+                if (t.online) {
+                    val tRamPct = (t.ram_used_mb.toFloat() / t.ram_total_mb.coerceAtLeast(1)) * 100f
+                    val tNetPct = ((t.net_rx_kbps + t.net_tx_kbps).toFloat() / 50f).coerceIn(0f, 100f)
+                    val tGpuPct = if (t.gpu_state == "on") (if (t.ia_activa) 85f else 25f) else 0f
+                    torreHistory = torreHistory.copy(
+                        cpu = appendPoint(torreHistory.cpu, t.cpu_percent.toFloat()),
+                        ram = appendPoint(torreHistory.ram, tRamPct),
+                        net = appendPoint(torreHistory.net, tNetPct),
+                        gpu = appendPoint(torreHistory.gpu, tGpuPct)
+                    )
+                }
+            } catch (e: Exception) {
+                if (!silent || status == null) {
+                    errorMessage = "Sin conexión con ArchBase (${e.localizedMessage ?: "revisa Tailscale"})"
+                }
+            }
+        }
+    }
+
+    fun toggleService(servicio: String, encender: Boolean) {
+        if (apiKey.isBlank() || loadingService != null) return
+        val accion = if (encender) "on" else "off"
+        loadingService = servicio
+        viewModelScope.launch {
+            try {
+                val res = ApiClient.getService(baseUrl).controlService(apiKey, servicio, accion)
+                val msg = (res.message ?: res.mensaje).orEmpty()
+                snackbarMessage = msg.ifBlank { "Comando ejecutado" }
+
+                val esEscritorio = servicio == "escritorio_base" || servicio == "escritorio_torre"
+                if (esEscritorio && accion == "on" && msg.isNotBlank()) {
+                    vncInstructions = msg
+                    vncSshCommand = res.vnc_info?.ssh_command?.takeIf { it.isNotBlank() }
+                        ?: msg.lines().firstOrNull { it.trim().startsWith("ssh ") }?.trim()
+                    vncAddress = res.vnc_info?.tigervnc_address?.takeIf { it.isNotBlank() }
+                        ?: msg.lines().firstOrNull { it.trim().startsWith("localhost:") }?.trim()
+                } else if (esEscritorio && accion == "off") {
+                    clearVncInstructions()
+                }
+
+                refreshStatus()
+            } catch (e: Exception) {
+                snackbarMessage = "Error al controlar $servicio: ${e.localizedMessage}"
+            } finally {
+                loadingService = null
+            }
+        }
+    }
+
+    fun clearVncInstructions() {
+        vncInstructions = null
+        vncSshCommand = null
+        vncAddress = null
+    }
+
+    // --- SISTEMA DE ACTUALIZACIONES DESDE GITHUB RELEASES ---
+    fun getCurrentAppVersion(): String {
+        return try {
+            val ctx = getApplication<Application>()
+            val pInfo = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            pInfo.versionName ?: "1.0"
+        } catch (_: Exception) {
+            "1.0"
+        }
+    }
+
+    fun checkForUpdates(silent: Boolean = false) {
+        if (isCheckingUpdate || GITHUB_REPO.startsWith("TU_USUARIO")) {
+            if (!silent && GITHUB_REPO.startsWith("TU_USUARIO")) {
+                snackbarMessage = "Configura GITHUB_REPO en HomelabViewModel.kt"
+            }
+            return
+        }
+        isCheckingUpdate = true
+        viewModelScope.launch {
+            try {
+                val update = withContext(Dispatchers.IO) {
+                    val req = Request.Builder()
+                        .url("https://api.github.com/repos/$GITHUB_REPO/releases/latest")
+                        .header("Accept", "application/vnd.github+json")
+                        .build()
+
+                    ApiClient.sharedOkHttp.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@withContext null
+                        val bodyStr = resp.body()?.string() ?: return@withContext null
+                        val json = JSONObject(bodyStr)
+
+                        val tagName = json.optString("tag_name", "").removePrefix("v").trim()
+                        val notes = json.optString("body", "Mejoras y correcciones generales.")
+                        val assets = json.optJSONArray("assets")
+
+                        var apkDownloadUrl = ""
+                        if (assets != null) {
+                            for (i in 0 until assets.length()) {
+                                val asset = assets.getJSONObject(i)
+                                val name = asset.optString("name", "")
+                                if (name.endsWith(".apk", ignoreCase = true)) {
+                                    apkDownloadUrl = asset.optString("browser_download_url", "")
+                                    break
+                                }
+                            }
+                        }
+
+                        if (tagName.isNotBlank() && apkDownloadUrl.isNotBlank() && isNewerVersion(tagName, getCurrentAppVersion())) {
+                            AppUpdateInfo(version = tagName, notes = notes, apkUrl = apkDownloadUrl)
+                        } else {
+                            null
+                        }
+                    }
+                }
+
+                if (update != null) {
+                    downloadedApkFile = null
+                    availableUpdate = update
+                } else if (!silent) {
+                    snackbarMessage = "Ya tienes la última versión (v${getCurrentAppVersion()})"
+                }
+            } catch (e: Exception) {
+                if (!silent) {
+                    snackbarMessage = "No se pudo comprobar actualizaciones: ${e.localizedMessage}"
+                }
+            } finally {
+                isCheckingUpdate = false
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(update: AppUpdateInfo) {
+        downloadedApkFile?.takeIf { it.exists() }?.let { existingFile ->
+            installApk(existingFile)
+            return
+        }
+
+        if (updateDownloadProgress != null) return
+        updateDownloadProgress = 0f
+
+        viewModelScope.launch {
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    val ctx = getApplication<Application>()
+                    val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: ctx.cacheDir
+                    val destFile = File(dir, "olezis-v${update.version}.apk")
+                    if (destFile.exists()) destFile.delete()
+
+                    val req = Request.Builder().url(update.apkUrl).build()
+                    ApiClient.sharedOkHttp.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw Exception("Error HTTP ${resp.code()}")
+                        val body = resp.body() ?: throw Exception("Archivo vacío")
+                        val totalBytes = body.contentLength()
+
+                        body.byteStream().use { input ->
+                            FileOutputStream(destFile).use { output ->
+                                val buffer = ByteArray(8192)
+                                var bytesRead: Int
+                                var downloadedBytes = 0L
+                                while (input.read(buffer).also { bytesRead = it } != -1) {
+                                    output.write(buffer, 0, bytesRead)
+                                    downloadedBytes += bytesRead
+                                    if (totalBytes > 0) {
+                                        val progress = (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
+                                        withContext(Dispatchers.Main) {
+                                            updateDownloadProgress = progress
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    destFile
+                }
+
+                updateDownloadProgress = null
+                downloadedApkFile = apkFile
+                installApk(apkFile)
+            } catch (e: Exception) {
+                updateDownloadProgress = null
+                snackbarMessage = "Error descargando actualización: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    private fun installApk(file: File) {
+        val ctx = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${ctx.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            snackbarMessage = "Activa 'Permitir desde esta fuente' y vuelve a pulsar Instalar."
+            return
+        }
+
+        val apkUri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(installIntent)
+    }
+
+    fun dismissUpdateDialog() {
+        if (updateDownloadProgress == null) {
+            availableUpdate = null
+        }
+    }
+
+    private fun isNewerVersion(remote: String, current: String): Boolean {
+        val rParts = remote.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+        val cParts = current.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
+        val maxLen = maxOf(rParts.size, cParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val c = cParts.getOrElse(i) { 0 }
+            if (r > c) return true
+            if (r < c) return false
+        }
+        return false
+    }
+
+    // --- CONSOLA SSH WEBSOCKET ---
+    fun connectTerminal(host: String, user: String) {
+        if (apiKey.isBlank()) {
+            snackbarMessage = "Configura tu API Key primero."
+            return
+        }
+        disconnectTerminal(silent = true)
+        val cleanUser = user.trim().ifBlank { if (host == "arch2") "archbase" else currentUser.ifBlank { "usuario" } }
+        val wsBase = baseUrl.trimEnd('/')
+            .replaceFirst("http://", "ws://")
+            .replaceFirst("https://", "wss://")
+        val wsUrl = "$wsBase/ws/terminal?key=${Uri.encode(apiKey)}&host=$host&user=${Uri.encode(cleanUser)}"
+
+        terminalOutput = "Conectando a $cleanUser@$host...\n"
+        val request = Request.Builder().url(wsUrl).build()
+
+        activeWebSocket = ApiClient.sharedOkHttp.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                isTerminalConnected = true
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val cleaned = cleanAnsi(text)
+                if (cleaned.isNotEmpty()) {
+                    val combined = terminalOutput + cleaned
+                    terminalOutput = if (combined.length > 14000) combined.takeLast(14000) else combined
+                }
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                isTerminalConnected = false
+                terminalOutput += "\n[Sesión cerrada]\n"
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                isTerminalConnected = false
+                terminalOutput += "\n[Error de conexión: ${t.localizedMessage}]\n"
+            }
+        })
+    }
+
+    fun sendTerminalRaw(data: String) {
+        activeWebSocket?.send(data)
+    }
+
+    fun disconnectTerminal(silent: Boolean = false) {
+        activeWebSocket?.close(1000, "Cerrado por usuario")
+        activeWebSocket = null
+        isTerminalConnected = false
+        if (!silent) {
+            terminalOutput += "\n[Desconectado]\n"
+        }
+    }
+
+    fun clearTerminalScreen() {
+        terminalOutput = ""
+    }
+
+    private fun cleanAnsi(input: String): String {
+        return input
+            .replace(Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]"), "")
+            .replace(Regex("\u001B\\][^\u0007]*\u0007"), "")
+            .replace("\r\n", "\n")
+            .replace("\r", "")
+    }
+
+    // --- KAVITA ---
+    fun refreshKavitaFiles() {
+        if (apiKey.isBlank()) return
+        isLoadingFiles = true
+        viewModelScope.launch {
+            try {
+                val res = ApiClient.getService(baseUrl).getKavitaFiles(apiKey)
+                kavitaFiles = res.archivos
+            } catch (e: Exception) {
+                snackbarMessage = "Error cargando Kavita: ${e.localizedMessage}"
+            } finally {
+                isLoadingFiles = false
+            }
+        }
+    }
+
+    fun downloadKavitaFile(file: KavitaFile) {
+        try {
+            val cleanBase = baseUrl.trimEnd('/')
+            val encodedPath = Uri.encode(file.ruta_completa)
+            val downloadUrl = "$cleanBase/kavita/download?path=$encodedPath"
+
+            val request = DownloadManager.Request(Uri.parse(downloadUrl))
+                .addRequestHeader("X-API-Key", apiKey)
+                .setTitle(file.archivo)
+                .setDescription("Descargando desde Kavita (ArchBase)")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, file.archivo)
+
+            val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            snackbarMessage = "Descargando ${file.archivo} en Descargas..."
+        } catch (e: Exception) {
+            snackbarMessage = "No se pudo iniciar la descarga: ${e.localizedMessage}"
+        }
+    }
+
+    fun clearSnackbar() {
+        snackbarMessage = null
+    }
+
+    fun loginWithUser(newBaseUrl: String, username: String, password: String, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val cleanUrl = if (newBaseUrl.endsWith("/")) newBaseUrl else "$newBaseUrl/"
+                baseUrl = cleanUrl
+
+                val res = ApiClient.getService(cleanUrl).login(LoginRequest(username.trim(), password))
+                currentUser = res.username
+                allowedTabs = res.tabs
+
+                val newKey = res.api_key ?: apiKey
+                apiKey = newKey
+
+                prefs.edit()
+                    .putString("base_url", cleanUrl)
+                    .putString("api_key", newKey)
+                    .putString("username", res.username)
+                    .putString("allowed_tabs", res.tabs.joinToString(","))
+                    .apply()
+
+                refreshStatus()
+                onResult(true, "Sesión iniciada como ${res.username}")
+            } catch (e: Exception) {
+                onResult(false, "Usuario o contraseña incorrectos")
+            }
+        }
+    }
+
+    fun logout() {
+        disconnectTerminal()
+        apiKey = ""
+        currentUser = ""
+        allowedTabs = emptyList()
+        status = null
+        errorMessage = null
+        clearVncInstructions()
+
+        prefs.edit()
+            .remove("api_key")
+            .remove("username")
+            .remove("current_user")
+            .remove("allowed_tabs")
+            .apply()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        disconnectTerminal(silent = true)
+    }
+}
