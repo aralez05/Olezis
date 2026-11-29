@@ -3,15 +3,17 @@ package com.example.olezis
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.os.Bundle
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import android.view.MotionEvent
 import android.view.ViewGroup
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -98,7 +101,8 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
         NavTabItem("servicios", "Servicios", "⚙️"),
         NavTabItem("consola", "Consola", ">_"),
         NavTabItem("vnc", "VNC", "🖥️"),
-        NavTabItem("kavita", "Kavita", "📚")
+        NavTabItem("kavita", "Kavita", "📚"),
+        NavTabItem("chat", "Chat", "💬")
     )
 
     val visibleTabs = remember(vm.allowedTabs) {
@@ -194,6 +198,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                 "consola" -> ConsoleTab(vm = vm)
                 "vnc" -> DesktopsTab(vm = vm)
                 "kavita" -> KavitaTab(vm = vm)
+                "chat" -> ChatTab(vm = vm)
             }
         }
     }
@@ -1200,6 +1205,117 @@ fun KavitaTab(vm: HomelabViewModel) {
                 }
             }
         }
+    }
+}
+
+// ==========================================
+// PESTAÑA 6: CHAT INTERNO ARCHBASE WORKSPACE
+// ==========================================
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun ChatTab(vm: HomelabViewModel) {
+    val chatUrl = remember(vm.baseUrl) {
+        "${vm.baseUrl.trimEnd('/')}/chat"
+    }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var fileUploadCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        fileUploadCallback?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        fileUploadCallback = null
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0F172A))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF090D16))
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "ArchBase Workspace • ${vm.currentUser}",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+            IconButton(
+                onClick = { webViewRef?.reload() },
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Recargar chat",
+                    tint = Color(0xFF94A3B8),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        AndroidView(
+            modifier = Modifier
+                .fillMaxSize()
+                .weight(1f),
+            factory = { context ->
+                WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setBackgroundColor(android.graphics.Color.parseColor("#111827"))
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.allowFileAccess = true
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            val safeKey = vm.apiKey.replace("'", "\\'")
+                            val safeUser = vm.currentUser.replace("'", "\\'")
+                            val js = """
+                                (function() {
+                                    if (localStorage.getItem('hl_chat_key') !== '$safeKey') {
+                                        localStorage.setItem('hl_chat_key', '$safeKey');
+                                        localStorage.setItem('hl_chat_user', '$safeUser');
+                                        location.reload();
+                                    }
+                                })();
+                            """.trimIndent()
+                            view?.evaluateJavascript(js, null)
+                        }
+                    }
+
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onShowFileChooser(
+                            webView: WebView?,
+                            filePathCallback: ValueCallback<Array<Uri>>?,
+                            fileChooserParams: FileChooserParams?
+                        ): Boolean {
+                            fileUploadCallback?.onReceiveValue(null)
+                            fileUploadCallback = filePathCallback
+                            filePickerLauncher.launch("image/*")
+                            return true
+                        }
+                    }
+
+                    webViewRef = this
+                    loadUrl(chatUrl)
+                }
+            },
+            update = { view ->
+                if (view.url != chatUrl) {
+                    view.loadUrl(chatUrl)
+                }
+            }
+        )
     }
 }
 
