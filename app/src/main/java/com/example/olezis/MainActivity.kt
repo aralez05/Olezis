@@ -64,7 +64,14 @@ private val ColorDisk = Color(0xFFF59E0B)
 private val ColorNet = Color(0xFF10B981)
 private val ColorGpu = Color(0xFFF43F5E)
 
-data class NavTabItem(
+data class NavCategory(
+    val id: String,
+    val label: String,
+    val emoji: String,
+    val subTabIds: List<String>
+)
+
+data class SubTabItem(
     val id: String,
     val label: String,
     val emoji: String
@@ -96,25 +103,53 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
-    val allTabs = listOf(
-        NavTabItem("monitor", "Monitor", "📊"),
-        NavTabItem("servicios", "Servicios", "⚙️"),
-        NavTabItem("consola", "Consola", ">_"),
-        NavTabItem("vnc", "VNC", "🖥️"),
-        NavTabItem("kavita", "Kavita", "📚"),
-        NavTabItem("chat", "Chat", "💬")
+    val allCategories = listOf(
+        NavCategory("servidores", "Servidores", "🖥️", listOf("monitor", "servicios", "consola", "vnc")),
+        NavCategory("chat", "Chat", "💬", listOf("chat")),
+        NavCategory("media", "Media", "🎬", listOf("kavita"))
     )
 
-    val visibleTabs = remember(vm.allowedTabs) {
-        allTabs.filter { it.id in vm.allowedTabs }.ifEmpty { listOf(allTabs.first()) }
+    val serverSubTabs = listOf(
+        SubTabItem("monitor", "Monitor", "📊"),
+        SubTabItem("servicios", "Servicios", "⚙️"),
+        SubTabItem("consola", "Consola", ">_"),
+        SubTabItem("vnc", "VNC", "🖥️")
+    )
+
+    // Filtra las 3 categorías principales según los permisos de vm.allowedTabs
+    val visibleCategories = remember(vm.allowedTabs) {
+        allCategories.filter { cat ->
+            cat.subTabIds.any { it in vm.allowedTabs }
+        }.ifEmpty { listOf(allCategories.first()) }
     }
 
-    var selectedTabId by remember { mutableStateOf(visibleTabs.first().id) }
+    // Filtra las sub-pestañas dentro de "Servidores"
+    val visibleServerSubTabs = remember(vm.allowedTabs) {
+        serverSubTabs.filter { it.id in vm.allowedTabs }.ifEmpty { listOf(serverSubTabs.first()) }
+    }
 
-    LaunchedEffect(visibleTabs) {
-        if (visibleTabs.none { it.id == selectedTabId }) {
-            selectedTabId = visibleTabs.first().id
+    var selectedCategoryId by remember { mutableStateOf(visibleCategories.first().id) }
+    var selectedServerSubTabId by remember { mutableStateOf(visibleServerSubTabs.first().id) }
+    var selectedMediaSubTab by remember { mutableStateOf("videos") }
+
+    // Ajusta selección si cambias de usuario
+    LaunchedEffect(visibleCategories) {
+        if (visibleCategories.none { it.id == selectedCategoryId }) {
+            selectedCategoryId = visibleCategories.first().id
         }
+    }
+    LaunchedEffect(visibleServerSubTabs) {
+        if (visibleServerSubTabs.none { it.id == selectedServerSubTabId }) {
+            selectedServerSubTabId = visibleServerSubTabs.first().id
+        }
+    }
+
+    // Calcula cuál pantalla real mostrar
+    val activeScreenId = when (selectedCategoryId) {
+        "servidores" -> selectedServerSubTabId
+        "chat" -> "chat"
+        "media" -> if (selectedMediaSubTab == "videos") "videos" else "kavita"
+        else -> "monitor"
     }
 
     var showSettingsDialog by remember { mutableStateOf(vm.apiKey.isBlank()) }
@@ -130,58 +165,148 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
         }
     }
 
-    LaunchedEffect(selectedTabId) {
-        if (selectedTabId == "kavita") vm.refreshKavitaFiles()
+    LaunchedEffect(activeScreenId) {
+        if (activeScreenId == "kavita") vm.refreshKavitaFiles()
     }
 
     Scaffold(
         containerColor = ArgusBg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ArgusBg),
-                title = { Text("Homelab Control", fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(onClick = {
-                        vm.refreshStatus()
-                        if (selectedTabId == "kavita") vm.refreshKavitaFiles()
-                    }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
+            Column(modifier = Modifier.background(ArgusBg)) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = ArgusBg),
+                    title = {
+                        val titleText = when (selectedCategoryId) {
+                            "servidores" -> "Servidores"
+                            "chat" -> "Workspace Chat"
+                            "media" -> if (selectedMediaSubTab == "videos") "Media • Videos" else "Media • Kavita"
+                            else -> "Homelab Control"
+                        }
+                        Text(titleText, fontWeight = FontWeight.Bold)
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            vm.refreshStatus()
+                            if (activeScreenId == "kavita") vm.refreshKavitaFiles()
+                        }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
+                        }
+                        IconButton(onClick = { showSettingsDialog = true }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Ajustes")
+                        }
+                        IconButton(onClick = { showLogoutDialog = true }) {
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Cerrar sesión")
+                        }
                     }
-                    IconButton(onClick = { showSettingsDialog = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Ajustes")
-                    }
-                    IconButton(onClick = { showLogoutDialog = true }) {
-                        Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Cerrar sesión")
+                )
+
+                // Sub-menú horizontal solo cuando estás dentro de "Servidores"
+                if (selectedCategoryId == "servidores" && visibleServerSubTabs.size > 1) {
+                    val selectedIndex = visibleServerSubTabs
+                        .indexOfFirst { it.id == selectedServerSubTabId }
+                        .coerceAtLeast(0)
+
+                    PrimaryScrollableTabRow(
+                        selectedTabIndex = selectedIndex,
+                        containerColor = ArgusCard,
+                        contentColor = ColorCpu,
+                        edgePadding = 12.dp,
+                        divider = { HorizontalDivider(color = ArgusBorder) }
+                    ) {
+                        visibleServerSubTabs.forEach { sub ->
+                            val isSelected = sub.id == selectedServerSubTabId
+                            Tab(
+                                selected = isSelected,
+                                onClick = { selectedServerSubTabId = sub.id },
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(sub.emoji, fontSize = 13.sp)
+                                        Text(
+                                            text = sub.label,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) Color.White else Color.Gray,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
-            )
+
+                // Sub-menú horizontal solo cuando estás dentro de "Media"
+                if (selectedCategoryId == "media") {
+                    PrimaryTabRow(
+                        selectedTabIndex = if (selectedMediaSubTab == "videos") 0 else 1,
+                        containerColor = ArgusCard,
+                        contentColor = ColorCpu,
+                        divider = { HorizontalDivider(color = ArgusBorder) }
+                    ) {
+                        Tab(
+                            selected = selectedMediaSubTab == "videos",
+                            onClick = { selectedMediaSubTab = "videos" },
+                            text = {
+                                Text(
+                                    text = "🎬 Videos y Series",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedMediaSubTab == "videos") FontWeight.Bold else FontWeight.Normal,
+                                    color = if (selectedMediaSubTab == "videos") Color.White else Color.Gray
+                                )
+                            }
+                        )
+                        Tab(
+                            selected = selectedMediaSubTab == "kavita",
+                            onClick = { selectedMediaSubTab = "kavita" },
+                            text = {
+                                Text(
+                                    text = "📚 Kavita",
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selectedMediaSubTab == "kavita") FontWeight.Bold else FontWeight.Normal,
+                                    color = if (selectedMediaSubTab == "kavita") Color.White else Color.Gray
+                                )
+                            }
+                        )
+                    }
+                }
+            }
         },
         bottomBar = {
             NavigationBar(containerColor = ArgusCard) {
-                visibleTabs.forEach { tab ->
+                visibleCategories.forEach { cat ->
                     NavigationBarItem(
-                        selected = selectedTabId == tab.id,
-                        onClick = { selectedTabId = tab.id },
-                        icon = { Text(tab.emoji) },
-                        label = { Text(tab.label, maxLines = 1, fontSize = 11.sp) }
+                        selected = selectedCategoryId == cat.id,
+                        onClick = { selectedCategoryId = cat.id },
+                        icon = { Text(cat.emoji, fontSize = 18.sp) },
+                        label = {
+                            Text(
+                                text = cat.label,
+                                maxLines = 1,
+                                fontSize = 12.sp,
+                                fontWeight = if (selectedCategoryId == cat.id) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
                     )
                 }
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
+        val isFullBleedWeb = activeScreenId == "chat" || activeScreenId == "videos"
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 14.dp)
+                .padding(horizontal = if (isFullBleedWeb) 0.dp else 14.dp)
         ) {
             vm.errorMessage?.let { err ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp)
+                        .padding(horizontal = if (isFullBleedWeb) 14.dp else 0.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = err,
@@ -192,11 +317,12 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                 }
             }
 
-            when (selectedTabId) {
+            when (activeScreenId) {
                 "monitor" -> ArgusPerformanceTab(vm = vm)
                 "servicios" -> ServersTab(vm = vm, onRequestShutdownTorre = { showShutdownDialog = true })
                 "consola" -> ConsoleTab(vm = vm)
                 "vnc" -> DesktopsTab(vm = vm)
+                "videos" -> VideosTab(vm = vm)
                 "kavita" -> KavitaTab(vm = vm)
                 "chat" -> ChatTab(vm = vm)
             }
@@ -1137,7 +1263,42 @@ fun DesktopsTab(vm: HomelabViewModel) {
 }
 
 // ==========================================
-// PESTAÑA 5: BIBLIOTECA KAVITA
+// PESTAÑA 5: VIDEOS Y SERIES (ARCHBASE CINEMA)
+// ==========================================
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun VideosTab(vm: HomelabViewModel) {
+    val videoUrl = remember(vm.baseUrl, vm.apiKey) {
+        "${vm.baseUrl.trimEnd('/')}/videos?key=${Uri.encode(vm.apiKey)}"
+    }
+
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(android.graphics.Color.parseColor("#0B0F19"))
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                webViewClient = WebViewClient()
+                webChromeClient = WebChromeClient()
+                loadUrl(videoUrl)
+            }
+        },
+        update = { view ->
+            if (view.url != videoUrl) {
+                view.loadUrl(videoUrl)
+            }
+        }
+    )
+}
+
+// ==========================================
+// PESTAÑA 6: BIBLIOTECA KAVITA
 // ==========================================
 @Composable
 fun KavitaTab(vm: HomelabViewModel) {
@@ -1209,7 +1370,7 @@ fun KavitaTab(vm: HomelabViewModel) {
 }
 
 // ==========================================
-// PESTAÑA 6: CHAT INTERNO ARCHBASE WORKSPACE
+// PESTAÑA 7: CHAT INTERNO ARCHBASE WORKSPACE
 // ==========================================
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
