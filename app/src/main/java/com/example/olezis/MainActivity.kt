@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,7 +38,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,44 +55,33 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-private val ArgusBg = Color(0xFF141417)
-private val ArgusCard = Color(0xFF1E1E24)
-private val ArgusBorder = Color(0xFF2E2E38)
-private val ColorCpu = Color(0xFF38BDF8)
-private val ColorRam = Color(0xFFA855F7)
-private val ColorDisk = Color(0xFFF59E0B)
-private val ColorNet = Color(0xFF10B981)
-private val ColorGpu = Color(0xFFF43F5E)
-
 data class NavCategory(
     val id: String,
+    val code: String,
     val label: String,
-    val emoji: String,
     val subTabIds: List<String>
 )
 
 data class SubTabItem(
     val id: String,
-    val label: String,
-    val emoji: String
+    val code: String,
+    val label: String
 )
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    background = ArgusBg,
-                    surface = ArgusCard
-                )
-            ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = ArgusBg) {
-                    val vm: HomelabViewModel = viewModel()
+            val vm: HomelabViewModel = viewModel()
+            EvaMagiTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = EvaColors.VoidBg
+                ) {
                     if (vm.apiKey.isBlank()) {
-                        LoginScreen(vm = vm)
+                        MagiLoginScreen(vm)
                     } else {
-                        HomelabScreen(vm = vm)
+                        HomelabScreen(vm)
                     }
                 }
             }
@@ -100,30 +89,27 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
     val allCategories = listOf(
-        NavCategory("servidores", "Servidores", "🖥️", listOf("monitor", "servicios", "consola", "vnc")),
-        NavCategory("chat", "Chat", "💬", listOf("chat")),
-        NavCategory("media", "Media", "🎬", listOf("kavita"))
+        NavCategory("servidores", "[01]", "NODOS", listOf("monitor", "servicios", "consola", "vnc")),
+        NavCategory("chat", "[02]", "COMMS", listOf("chat")),
+        NavCategory("media", "[03]", "ARCHIVOS", listOf("kavita"))
     )
 
     val serverSubTabs = listOf(
-        SubTabItem("monitor", "Monitor", "📊"),
-        SubTabItem("servicios", "Servicios", "⚙️"),
-        SubTabItem("consola", "Consola", ">_"),
-        SubTabItem("vnc", "VNC", "🖥️")
+        SubTabItem("monitor", "01.A", "TELEMETRÍA"),
+        SubTabItem("servicios", "01.B", "SERVICIOS"),
+        SubTabItem("consola", "01.C", "TERMINAL"),
+        SubTabItem("vnc", "01.D", "VISOR VNC")
     )
 
-    // Filtra las 3 categorías principales según los permisos de vm.allowedTabs
     val visibleCategories = remember(vm.allowedTabs) {
         allCategories.filter { cat ->
             cat.subTabIds.any { it in vm.allowedTabs }
         }.ifEmpty { listOf(allCategories.first()) }
     }
 
-    // Filtra las sub-pestañas dentro de "Servidores"
     val visibleServerSubTabs = remember(vm.allowedTabs) {
         serverSubTabs.filter { it.id in vm.allowedTabs }.ifEmpty { listOf(serverSubTabs.first()) }
     }
@@ -132,7 +118,6 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
     var selectedServerSubTabId by remember { mutableStateOf(visibleServerSubTabs.first().id) }
     var selectedMediaSubTab by remember { mutableStateOf("videos") }
 
-    // Ajusta selección si cambias de usuario
     LaunchedEffect(visibleCategories) {
         if (visibleCategories.none { it.id == selectedCategoryId }) {
             selectedCategoryId = visibleCategories.first().id
@@ -144,7 +129,6 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
         }
     }
 
-    // Calcula cuál pantalla real mostrar
     val activeScreenId = when (selectedCategoryId) {
         "servidores" -> selectedServerSubTabId
         "chat" -> "chat"
@@ -152,7 +136,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
         else -> "monitor"
     }
 
-    var showSettingsDialog by remember { mutableStateOf(vm.apiKey.isBlank()) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var showShutdownDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -170,125 +154,174 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
     }
 
     Scaffold(
-        containerColor = ArgusBg,
+        containerColor = EvaColors.VoidBg,
         topBar = {
-            Column(modifier = Modifier.background(ArgusBg)) {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = ArgusBg),
-                    title = {
-                        val titleText = when (selectedCategoryId) {
-                            "servidores" -> "Servidores"
-                            "chat" -> "Workspace Chat"
-                            "media" -> if (selectedMediaSubTab == "videos") "Media • Videos" else "Media • Kavita"
-                            else -> "Homelab Control"
-                        }
-                        Text(titleText, fontWeight = FontWeight.Bold)
-                    },
-                    actions = {
-                        IconButton(onClick = {
-                            vm.refreshStatus()
-                            if (activeScreenId == "kavita") vm.refreshKavitaFiles()
-                        }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
-                        }
-                        IconButton(onClick = { showSettingsDialog = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "Ajustes")
-                        }
-                        IconButton(onClick = { showLogoutDialog = true }) {
-                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Cerrar sesión")
-                        }
-                    }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(EvaColors.VoidBg)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MagiTopBanner(
+                    username = vm.currentUser.ifBlank { "OPERADOR" },
+                    baseOnline = vm.status?.archbase?.online == true,
+                    torreOnline = vm.status?.arch2?.online == true,
+                    hasError = !vm.errorMessage.isNullOrBlank()
                 )
 
-                // Sub-menú horizontal solo cuando estás dentro de "Servidores"
-                if (selectedCategoryId == "servidores" && visibleServerSubTabs.size > 1) {
-                    val selectedIndex = visibleServerSubTabs
-                        .indexOfFirst { it.id == selectedServerSubTabId }
-                        .coerceAtLeast(0)
+                // Barra de acciones rápidas MAGI
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(EvaColors.PanelBg)
+                        .border(1.dp, EvaColors.GridBorder)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val sectorTitle = when (selectedCategoryId) {
+                        "servidores" -> "SECTOR // NODOS DE CÓMPUTO"
+                        "chat" -> "SECTOR // WORKSPACE COMMS"
+                        "media" -> if (selectedMediaSubTab == "videos") "SECTOR // ARCHBASE CINEMA" else "SECTOR // BIBLIOTECA KAVITA"
+                        else -> "SECTOR // CONTROL"
+                    }
+                    Text(
+                        text = sectorTitle,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = EvaColors.EvaAmber
+                    )
 
-                    PrimaryScrollableTabRow(
-                        selectedTabIndex = selectedIndex,
-                        containerColor = ArgusCard,
-                        contentColor = ColorCpu,
-                        edgePadding = 12.dp,
-                        divider = { HorizontalDivider(color = ArgusBorder) }
-                    ) {
-                        visibleServerSubTabs.forEach { sub ->
-                            val isSelected = sub.id == selectedServerSubTabId
-                            Tab(
-                                selected = isSelected,
-                                onClick = { selectedServerSubTabId = sub.id },
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(sub.emoji, fontSize = 13.sp)
-                                        Text(
-                                            text = sub.label,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) Color.White else Color.Gray,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-                            )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = {
+                                vm.refreshStatus()
+                                if (activeScreenId == "kavita") vm.refreshKavitaFiles()
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Actualizar", tint = EvaColors.EvaCyan, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { showSettingsDialog = true },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.Default.Settings, contentDescription = "Ajustes", tint = EvaColors.EvaAmber, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = { showLogoutDialog = true },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Salir", tint = EvaColors.EvaRed, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
 
-                // Sub-menú horizontal solo cuando estás dentro de "Media"
-                if (selectedCategoryId == "media") {
-                    PrimaryTabRow(
-                        selectedTabIndex = if (selectedMediaSubTab == "videos") 0 else 1,
-                        containerColor = ArgusCard,
-                        contentColor = ColorCpu,
-                        divider = { HorizontalDivider(color = ArgusBorder) }
+                // Sub-menú horizontal de Servidores estilo botones tácticos NERV
+                if (selectedCategoryId == "servidores" && visibleServerSubTabs.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Tab(
-                            selected = selectedMediaSubTab == "videos",
-                            onClick = { selectedMediaSubTab = "videos" },
-                            text = {
+                        visibleServerSubTabs.forEach { sub ->
+                            val isSelected = sub.id == selectedServerSubTabId
+                            Row(
+                                modifier = Modifier
+                                    .background(if (isSelected) EvaColors.ActiveFill else EvaColors.CardBg)
+                                    .border(1.dp, if (isSelected) EvaColors.EvaAmber else EvaColors.GridBorder)
+                                    .clickable { selectedServerSubTabId = sub.id }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                                 Text(
-                                    text = "🎬 Videos y Series",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selectedMediaSubTab == "videos") FontWeight.Bold else FontWeight.Normal,
-                                    color = if (selectedMediaSubTab == "videos") Color.White else Color.Gray
+                                    text = sub.code,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = if (isSelected) EvaColors.EvaOrange else EvaColors.TextDim
+                                )
+                                Text(
+                                    text = sub.label,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = if (isSelected) EvaColors.EvaAmber else EvaColors.TextMain
                                 )
                             }
-                        )
-                        Tab(
-                            selected = selectedMediaSubTab == "kavita",
-                            onClick = { selectedMediaSubTab = "kavita" },
-                            text = {
+                        }
+                    }
+                }
+
+                // Sub-menú horizontal de Media
+                if (selectedCategoryId == "media") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("videos" to "03.A // VIDEOS", "kavita" to "03.B // KAVITA").forEach { (id, label) ->
+                            val isSelected = selectedMediaSubTab == id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (isSelected) EvaColors.ActiveFill else EvaColors.CardBg)
+                                    .border(1.dp, if (isSelected) EvaColors.EvaAmber else EvaColors.GridBorder)
+                                    .clickable { selectedMediaSubTab = id }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
-                                    text = "📚 Kavita",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (selectedMediaSubTab == "kavita") FontWeight.Bold else FontWeight.Normal,
-                                    color = if (selectedMediaSubTab == "kavita") Color.White else Color.Gray
+                                    text = label,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = if (isSelected) EvaColors.EvaAmber else EvaColors.TextMain
                                 )
                             }
-                        )
+                        }
                     }
                 }
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = ArgusCard) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(EvaColors.PanelBg)
+                    .border(1.dp, EvaColors.GridBorder)
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 visibleCategories.forEach { cat ->
-                    NavigationBarItem(
-                        selected = selectedCategoryId == cat.id,
-                        onClick = { selectedCategoryId = cat.id },
-                        icon = { Text(cat.emoji, fontSize = 18.sp) },
-                        label = {
-                            Text(
-                                text = cat.label,
-                                maxLines = 1,
-                                fontSize = 12.sp,
-                                fontWeight = if (selectedCategoryId == cat.id) FontWeight.Bold else FontWeight.Normal
-                            )
-                        }
-                    )
+                    val active = selectedCategoryId == cat.id
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(if (active) EvaColors.ActiveFill else EvaColors.CardBg)
+                            .border(1.dp, if (active) EvaColors.EvaAmber else EvaColors.GridBorder)
+                            .clickable { selectedCategoryId = cat.id }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = cat.code,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = if (active) EvaColors.EvaOrange else EvaColors.TextDim
+                        )
+                        Text(
+                            text = cat.label,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = if (active) EvaColors.EvaAmber else EvaColors.TextMain
+                        )
+                    }
                 }
             }
         },
@@ -299,20 +332,22 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = if (isFullBleedWeb) 0.dp else 14.dp)
+                .padding(horizontal = if (isFullBleedWeb) 0.dp else 10.dp)
         ) {
             vm.errorMessage?.let { err ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = if (isFullBleedWeb) 14.dp else 0.dp, vertical = 6.dp)
+                        .padding(horizontal = if (isFullBleedWeb) 10.dp else 0.dp, vertical = 4.dp)
+                        .background(Color(0xFF2B0B0B))
+                        .border(1.dp, EvaColors.EvaRed)
+                        .padding(8.dp)
                 ) {
                     Text(
-                        text = err,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(10.dp),
-                        style = MaterialTheme.typography.bodySmall
+                        text = "ALERTA DEL SISTEMA: $err",
+                        color = EvaColors.EvaRed,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp
                     )
                 }
             }
@@ -346,157 +381,151 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
 
     if (showShutdownDialog) {
         AlertDialog(
+            containerColor = EvaColors.CardBg,
             onDismissRequest = { showShutdownDialog = false },
-            title = { Text("¿Apagar ARCH-2?") },
-            text = { Text("Se guardará el mundo de Minecraft de forma segura antes de apagar la torre.") },
+            title = { Text("CONFIRMAR APAGADO // ARCH-2", fontFamily = FontFamily.Monospace, color = EvaColors.EvaRed, fontWeight = FontWeight.Bold) },
+            text = { Text("Se guardará el mundo de Minecraft de forma segura antes de cortar energía en BALTHASAR.", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = EvaColors.TextMain) },
             confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                MagiTacticalButton(
+                    text = "APAGAR TORRE",
+                    accent = EvaColors.EvaRed,
+                    filled = true,
                     onClick = {
                         showShutdownDialog = false
                         vm.toggleService("torre", false)
                     }
-                ) { Text("Apagar torre") }
+                )
             },
             dismissButton = {
-                TextButton(onClick = { showShutdownDialog = false }) { Text("Cancelar") }
+                MagiTacticalButton(text = "CANCELAR", accent = EvaColors.TextDim, onClick = { showShutdownDialog = false })
             }
         )
     }
 
     if (showLogoutDialog) {
         AlertDialog(
+            containerColor = EvaColors.CardBg,
             onDismissRequest = { showLogoutDialog = false },
-            title = { Text("Cerrar sesión") },
-            text = { Text("¿Salir de la cuenta de ${vm.currentUser} para iniciar sesión con otro usuario?") },
+            title = { Text("DESCONECTAR OPERADOR", fontFamily = FontFamily.Monospace, color = EvaColors.EvaAmber, fontWeight = FontWeight.Bold) },
+            text = { Text("¿Cerrar enlace de ${vm.currentUser} para autenticar otro operador?", fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = EvaColors.TextMain) },
             confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                MagiTacticalButton(
+                    text = "DESCONECTAR",
+                    accent = EvaColors.EvaRed,
+                    filled = true,
                     onClick = {
                         showLogoutDialog = false
                         vm.logout()
                     }
-                ) { Text("Cerrar sesión") }
+                )
             },
             dismissButton = {
-                TextButton(onClick = { showLogoutDialog = false }) { Text("Cancelar") }
+                MagiTacticalButton(text = "CANCELAR", accent = EvaColors.TextDim, onClick = { showLogoutDialog = false })
             }
         )
     }
 
-    // Diálogo de TigerVNC con botones separados para cada comando del mensaje
+    // Diálogo TigerVNC
     vm.vncInstructions?.let { instructions ->
         var copiedLabel by remember(instructions) { mutableStateOf<String?>(null) }
         AlertDialog(
+            containerColor = EvaColors.CardBg,
             onDismissRequest = { vm.clearVncInstructions() },
-            title = { Text("Conexión TigerVNC") },
+            title = { Text("ENLACE TIGERVNC", fontFamily = FontFamily.Monospace, color = EvaColors.EvaAmber, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SelectionContainer {
                         Text(
                             text = instructions,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp
+                            fontSize = 11.sp,
+                            color = EvaColors.TextMain
                         )
                     }
 
                     vm.vncSshCommand?.let { sshCmd ->
-                        FilledTonalButton(
+                        MagiTacticalButton(
+                            text = "COPIAR COMANDO SSH",
+                            accent = EvaColors.EvaCyan,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(sshCmd))
-                                copiedLabel = "Comando SSH copiado"
+                                copiedLabel = "COMANDO SSH COPIADO"
                             }
-                        ) {
-                            Text("Copiar comando SSH")
-                        }
+                        )
                     }
 
                     vm.vncAddress?.let { addr ->
-                        FilledTonalButton(
+                        MagiTacticalButton(
+                            text = "COPIAR DIRECCIÓN ($addr)",
+                            accent = EvaColors.EvaAmber,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(addr))
-                                copiedLabel = "Dirección $addr copiada"
+                                copiedLabel = "DIRECCIÓN $addr COPIADA"
                             }
-                        ) {
-                            Text("Copiar dirección ($addr)")
-                        }
-                    }
-
-                    OutlinedButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            clipboardManager.setText(AnnotatedString(instructions))
-                            copiedLabel = "Mensaje completo copiado"
-                        }
-                    ) {
-                        Text("Copiar todo el mensaje")
+                        )
                     }
 
                     copiedLabel?.let { label ->
                         Text(
                             text = "✓ $label",
-                            color = ColorNet,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            color = EvaColors.EvaGreen,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = { vm.clearVncInstructions() }) {
-                    Text("Listo")
-                }
+                MagiTacticalButton(text = "LISTO", filled = true, onClick = { vm.clearVncInstructions() })
             }
         )
     }
 
-    // Diálogo automático de nueva actualización en GitHub
+    // Diálogo actualización GitHub
     vm.availableUpdate?.let { update ->
         val progress = vm.updateDownloadProgress
         val isReadyToInstall = vm.downloadedApkFile != null
         AlertDialog(
+            containerColor = EvaColors.CardBg,
             onDismissRequest = { vm.dismissUpdateDialog() },
-            title = { Text("Actualización disponible (v${update.version})") },
+            title = { Text("ACTUALIZACIÓN v${update.version}", fontFamily = FontFamily.Monospace, color = EvaColors.EvaAmber, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = update.notes.ifBlank { "Nueva versión disponible para Olezis." },
-                        style = MaterialTheme.typography.bodySmall
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                        color = EvaColors.TextMain
                     )
                     if (progress != null) {
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        MagiProgressBar(fraction = progress, accent = EvaColors.EvaCyan)
                         Text(
-                            text = "Descargando APK... ${(progress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ColorCpu
+                            text = "DESCARGANDO PAQUETE... ${(progress * 100).toInt()}%",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = EvaColors.EvaCyan
                         )
                     }
                 }
             },
             confirmButton = {
-                Button(
+                MagiTacticalButton(
+                    text = when {
+                        progress != null -> "DESCARGANDO..."
+                        isReadyToInstall -> "INSTALAR AHORA"
+                        else -> "DESCARGAR E INSTALAR"
+                    },
+                    filled = true,
                     enabled = progress == null,
                     onClick = { vm.downloadAndInstallUpdate(update) }
-                ) {
-                    Text(
-                        when {
-                            progress != null -> "Descargando..."
-                            isReadyToInstall -> "Instalar ahora"
-                            else -> "Descargar e instalar"
-                        }
-                    )
-                }
+                )
             },
             dismissButton = {
                 if (progress == null) {
-                    TextButton(onClick = { vm.dismissUpdateDialog() }) {
-                        Text("Más tarde")
-                    }
+                    MagiTacticalButton(text = "MÁS TARDE", accent = EvaColors.TextDim, onClick = { vm.dismissUpdateDialog() })
                 }
             }
         )
@@ -504,7 +533,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
 }
 
 // ==========================================
-// PESTAÑA 1: RENDIMIENTO VERTICAL ESTILO ARGUS
+// PESTAÑA 1: TELEMETRÍA MAGI-01
 // ==========================================
 @Composable
 fun ArgusPerformanceTab(vm: HomelabViewModel) {
@@ -523,7 +552,8 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             HostSelectorCard(
-                title = "ArchBase",
+                code = "NODE.01",
+                title = "ARCHBASE",
                 subtitle = "512 GB • ${base?.cpu_percent ?: 0}% CPU",
                 online = base?.online == true,
                 selected = selectedHost == 0,
@@ -531,8 +561,9 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
                 onClick = { selectedHost = 0 }
             )
             HostSelectorCard(
+                code = "NODE.02",
                 title = "ARCH-2",
-                subtitle = if (torre?.online == true) "160 GB • ${torre.cpu_percent}% CPU" else "Apagada",
+                subtitle = if (torre?.online == true) "160 GB • ${torre.cpu_percent}% CPU" else "OFFLINE",
                 online = torre?.online == true,
                 selected = selectedHost == 1,
                 modifier = Modifier.weight(1f),
@@ -550,16 +581,17 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
                 val ghz = if (isTorre) torre?.cpu_ghz ?: 0.0 else base?.cpu_ghz ?: 0.0
                 val cores = if (isTorre) torre?.cpu_cores ?: 4 else base?.cpu_cores ?: 2
                 ArgusChartSectionCard(
-                    title = "CPU",
-                    subtitle = if (isTorre) "Procesador Principal (ARCH-2)" else "AMD A6-4400M APU (ArchBase)",
+                    sysCode = "CPU.01",
+                    title = "PROCESADOR CENTRAL",
+                    subtitle = if (isTorre) "Núcleo Principal (ARCH-2)" else "AMD A6-4400M APU (ArchBase)",
                     bigValue = "$pct%",
                     points = history.cpu,
-                    accent = ColorCpu,
+                    accent = EvaColors.EvaCyan,
                     stats = listOf(
-                        "Utilización" to "$pct%",
-                        "Velocidad" to "$ghz GHz",
-                        "Núcleos lógicos" to "$cores",
-                        "Estado" to if (!isTorre || torre?.online == true) "En línea" else "Apagado"
+                        "CARGA" to "$pct%",
+                        "FRECUENCIA" to "$ghz GHz",
+                        "HILOS" to "$cores",
+                        "ESTADO" to if (!isTorre || torre?.online == true) "ACTIVO" else "INACTIVO"
                     )
                 )
             }
@@ -569,16 +601,17 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
                 val total = if (isTorre) torre?.ram_total_mb ?: 16384 else base?.ram_total_mb ?: 7399
                 val pct = ((used.toFloat() / total.coerceAtLeast(1)) * 100).toInt()
                 ArgusChartSectionCard(
-                    title = "Memoria RAM",
+                    sysCode = "MEM.02",
+                    title = "MEMORIA RAM",
                     subtitle = if (isTorre) "16 GB DDR4 (ARCH-2)" else "7.2 GB DDR3 (ArchBase)",
                     bigValue = "$pct%",
                     points = history.ram,
-                    accent = ColorRam,
+                    accent = EvaColors.EvaViolet,
                     stats = listOf(
-                        "En uso" to "$used MB (${String.format("%.1f", used / 1024f)} GB)",
-                        "Disponible" to "${(total - used).coerceAtLeast(0)} MB",
-                        "Total instalado" to "$total MB",
-                        "Uso porcentual" to "$pct%"
+                        "ASIGNADA" to "$used MB (${String.format("%.1f", used / 1024f)} GB)",
+                        "DISPONIBLE" to "${(total - used).coerceAtLeast(0)} MB",
+                        "CAPACIDAD" to "$total MB",
+                        "ÍNDICE" to "$pct%"
                     )
                 )
             }
@@ -586,7 +619,7 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
             item {
                 val partitions = if (isTorre) torre?.partitions.orEmpty() else base?.partitions.orEmpty()
                 ArgusDisksCard(
-                    serverLabel = if (isTorre) "ARCH-2 (Disco 160 GB + Unidades)" else "ArchBase (Disco 512 GB + Unidades)",
+                    serverLabel = if (isTorre) "ARCH-2 (160 GB + UNIDADES)" else "ARCHBASE (512 GB + UNIDADES)",
                     partitions = partitions
                 )
             }
@@ -595,16 +628,17 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
                 val rx = if (isTorre) torre?.net_rx_kbps ?: 0.0 else base?.net_rx_kbps ?: 0.0
                 val tx = if (isTorre) torre?.net_tx_kbps ?: 0.0 else base?.net_tx_kbps ?: 0.0
                 ArgusChartSectionCard(
-                    title = "Red & Tailscale",
-                    subtitle = if (isTorre) "Enlace Gigabit interno" else "Interfaz tailscale0",
+                    sysCode = "NET.03",
+                    title = "ENLACE DE RED",
+                    subtitle = if (isTorre) "Bus Gigabit Interno" else "Interfaz Tailscale0",
                     bigValue = "$rx KB/s",
                     points = history.net,
-                    accent = ColorNet,
+                    accent = EvaColors.EvaGreen,
                     stats = listOf(
-                        "Recepción (RX)" to "$rx KB/s",
-                        "Envío (TX)" to "$tx KB/s",
-                        "Túnel Minecraft" to if (base?.tunnel_mc == true) "Activo" else "Inactivo",
-                        "Túnel IA" to if (base?.tunnel_ia == true) "Activo" else "Inactivo"
+                        "ENTRADA (RX)" to "$rx KB/s",
+                        "SALIDA (TX)" to "$tx KB/s",
+                        "TÚNEL MC" to if (base?.tunnel_mc == true) "ENLAZADO" else "CERRADO",
+                        "TÚNEL IA" to if (base?.tunnel_ia == true) "ENLAZADO" else "CERRADO"
                     )
                 )
             }
@@ -613,18 +647,19 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
                 item {
                     val st = torre?.gpu_state ?: "auto"
                     val temp = torre?.gpu_temp_c ?: 0
-                    val mod = torre?.modelo_activo?.ifBlank { "Ninguno en VRAM" } ?: "Ninguno en VRAM"
+                    val mod = torre?.modelo_activo?.ifBlank { "NINGUNO EN VRAM" } ?: "NINGUNO EN VRAM"
                     ArgusChartSectionCard(
-                        title = "GPU 0",
+                        sysCode = "GPU.04",
+                        title = "ACELERADOR GRÁFICO",
                         subtitle = "AMD Radeon RX 550 / RX 560",
                         bigValue = if (st == "on") "ACTIVA" else "AUTO",
                         points = history.gpu,
-                        accent = ColorGpu,
+                        accent = EvaColors.EvaOrange,
                         stats = listOf(
-                            "Energía PCIe" to st.uppercase(),
-                            "Temperatura" to if (temp > 0) "$temp °C" else "Suspendida",
-                            "Backend" to "Vulkan (amdgpu)",
-                            "Modelo Ollama" to mod
+                            "BUS PCIE" to st.uppercase(),
+                            "TEMPERATURA" to if (temp > 0) "$temp °C" else "SUSPENDIDA",
+                            "MOTOR" to "VULKAN (AMDGPU)",
+                            "MODELO IA" to mod
                         )
                     )
                 }
@@ -635,6 +670,7 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
 
 @Composable
 fun ArgusChartSectionCard(
+    sysCode: String,
     title: String,
     subtitle: String,
     bigValue: String,
@@ -642,49 +678,46 @@ fun ArgusChartSectionCard(
     accent: Color,
     stats: List<Pair<String, String>>
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = ArgusCard),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, ArgusBorder, RoundedCornerShape(14.dp))
+    MagiModule(
+        sysCode = sysCode,
+        title = title,
+        subtitle = subtitle,
+        bigVal = bigValue,
+        accent = accent
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                }
-                Text(bigValue, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = accent)
-            }
+        ArgusLineChart(
+            points = points,
+            accent = accent,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(130.dp)
+        )
 
-            ArgusLineChart(
-                points = points,
-                accent = accent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(145.dp)
-            )
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("-90s", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = EvaColors.TextDim)
+            Text("TIEMPO REAL", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = accent)
+        }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("90 segundos", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                Text("Ahora", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-            }
+        Spacer(modifier = Modifier.height(6.dp))
+        HorizontalDivider(color = EvaColors.GridBorder)
+        Spacer(modifier = Modifier.height(6.dp))
 
-            HorizontalDivider(color = ArgusBorder)
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (row in stats.chunked(2)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        for ((k, v) in row) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(k, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                                Text(v, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in stats.chunked(2)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for ((k, v) in row) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(k, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = EvaColors.TextDim)
+                            Text(
+                                text = v,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EvaColors.TextMain,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -701,103 +734,89 @@ fun ArgusDisksCard(
     val totalSumGb = partitions.sumOf { it.total_gb }
     val usedSumGb = partitions.sumOf { it.used_gb }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = ArgusCard),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, ArgusBorder, RoundedCornerShape(14.dp))
+    MagiModule(
+        sysCode = "DSK.05",
+        title = "UNIDADES DE ALMACENAMIENTO",
+        subtitle = serverLabel,
+        bigVal = "${String.format("%.0f", totalSumGb)} GB",
+        accent = EvaColors.EvaAmber
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Discos y Particiones", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(serverLabel, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        if (partitions.isEmpty()) {
+            Text(
+                text = "SIN PARTICIONES MONTADAS EN ESTE NODO.",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = EvaColors.TextDim
+            )
+        } else {
+            partitions.forEachIndexed { index, part ->
+                if (index > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(color = EvaColors.GridBorder)
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
-                Text(
-                    text = "${String.format("%.0f", totalSumGb)} GB",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = ColorDisk
-                )
-            }
-
-            if (partitions.isEmpty()) {
-                Text(
-                    text = "Sin particiones detectadas (servidor apagado o sin datos).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
-                )
-            } else {
-                partitions.forEachIndexed { index, part ->
-                    if (index > 0) {
-                        HorizontalDivider(color = ArgusBorder.copy(alpha = 0.6f))
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = part.mountpoint,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "${part.device} • ${part.fstype}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.Gray
-                                )
-                            }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${part.percent}%",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = part.mountpoint,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ColorDisk
+                                color = EvaColors.TextMain
+                            )
+                            Text(
+                                text = "${part.device} • ${part.fstype.uppercase()}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = EvaColors.TextDim
                             )
                         }
-
-                        LinearProgressIndicator(
-                            progress = { (part.percent / 100f).coerceIn(0f, 1f) },
-                            color = ColorDisk,
-                            trackColor = Color(0xFF121216),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                        Text(
+                            text = "${part.percent}%",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EvaColors.EvaAmber
                         )
+                    }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Usado: ${part.used_gb} GB", style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
-                            Text("Libre: ${part.avail_gb} GB", style = MaterialTheme.typography.labelSmall, color = ColorNet)
-                            Text("Total: ${part.total_gb} GB", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
-                        }
+                    MagiProgressBar(
+                        fraction = (part.percent / 100f).coerceIn(0f, 1f),
+                        accent = EvaColors.EvaAmber
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("USADO: ${part.used_gb} GB", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = EvaColors.TextMain)
+                        Text("LIBRE: ${part.avail_gb} GB", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = EvaColors.EvaGreen)
+                        Text("TOTAL: ${part.total_gb} GB", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = EvaColors.TextDim)
                     }
                 }
-
-                HorizontalDivider(color = ArgusBorder)
-                Text(
-                    text = "Total combinado en particiones montadas: ${String.format("%.1f", usedSumGb)} GB usados de ${String.format("%.1f", totalSumGb)} GB",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.Gray
-                )
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(color = EvaColors.GridBorder)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "CAPACIDAD COMBINADA: ${String.format("%.1f", usedSumGb)} GB / ${String.format("%.1f", totalSumGb)} GB",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = EvaColors.TextDim
+            )
         }
     }
 }
 
 @Composable
 fun HostSelectorCard(
+    code: String,
     title: String,
     subtitle: String,
     online: Boolean,
@@ -805,22 +824,35 @@ fun HostSelectorCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val borderCol = if (selected) ColorCpu else ArgusBorder
-    Card(
-        colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFF23252E) else ArgusCard),
-        shape = RoundedCornerShape(12.dp),
+    val borderCol = if (selected) EvaColors.EvaAmber else EvaColors.GridBorder
+    val bgCol = if (selected) EvaColors.ActiveFill else EvaColors.CardBg
+    Column(
         modifier = modifier
-            .border(1.5.dp, borderCol, RoundedCornerShape(12.dp))
+            .background(bgCol)
+            .border(1.dp, borderCol)
+            .magiBrackets(color = if (selected) EvaColors.EvaOrange else EvaColors.GridBorder, bracketLength = 6.dp)
             .clickable { onClick() }
+            .padding(10.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                StatusBadge(online = online, textOn = "ON", textOff = "OFF")
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.Gray, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "$code // $title",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = if (selected) EvaColors.EvaAmber else EvaColors.TextMain,
+                modifier = Modifier.weight(1f)
+            )
+            StatusBadge(online = online, textOn = "ON", textOff = "OFF")
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = subtitle,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = EvaColors.TextDim,
+            maxLines = 1
+        )
     }
 }
 
@@ -832,14 +864,13 @@ fun ArgusLineChart(
 ) {
     Canvas(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF121216))
-            .border(1.dp, ArgusBorder, RoundedCornerShape(8.dp))
+            .background(EvaColors.VoidBg)
+            .border(1.dp, EvaColors.GridBorder)
     ) {
         val w = size.width
         val h = size.height
 
-        val gridColor = Color(0xFF262630)
+        val gridColor = EvaColors.GridBorder
         for (i in 1..3) {
             val y = h * (i / 4f)
             drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1f)
@@ -871,18 +902,18 @@ fun ArgusLineChart(
 
         drawPath(
             path = fillPath,
-            brush = Brush.verticalGradient(listOf(accent.copy(alpha = 0.30f), Color.Transparent))
+            brush = Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), Color.Transparent))
         )
         drawPath(
             path = linePath,
             color = accent,
-            style = Stroke(width = 3f)
+            style = Stroke(width = 2.5f)
         )
     }
 }
 
 // ==========================================
-// PESTAÑA 2: INTERRUPTORES DE SERVICIOS
+// PESTAÑA 2: CONTROL DE SERVICIOS
 // ==========================================
 @Composable
 fun ServersTab(vm: HomelabViewModel, onRequestShutdownTorre: () -> Unit) {
@@ -893,58 +924,53 @@ fun ServersTab(vm: HomelabViewModel, onRequestShutdownTorre: () -> Unit) {
     ) {
         item {
             val base = st?.archbase
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ArgusCard),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
+            MagiModule(
+                sysCode = "SRV.01",
+                title = "MELCHIOR // ARCHBASE",
+                subtitle = "NODO PUENTE Y ENRUTAMIENTO",
+                bigVal = if (base?.online == true) "ONLINE" else "OFFLINE",
+                accent = if (base?.online == true) EvaColors.EvaGreen else EvaColors.EvaRed
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("ArchBase (Puente)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        StatusBadge(online = base?.online == true, textOn = "En línea", textOff = "Sin red")
-                    }
-                    ServiceSwitchRow(
-                        title = "Escritorio ArchBase (VNC :5901)",
-                        subtitle = "Entorno gráfico ligero XFCE",
-                        checked = base?.escritorio_activo == true,
-                        isLoading = vm.loadingService == "escritorio_base",
-                        enabled = base?.online == true && vm.loadingService == null,
-                        onCheckedChange = { vm.toggleService("escritorio_base", it) }
-                    )
-                }
+                ServiceSwitchRow(
+                    title = "ESCRITORIO ARCHBASE (VNC :5901)",
+                    subtitle = "Entorno gráfico ligero XFCE",
+                    checked = base?.escritorio_activo == true,
+                    isLoading = vm.loadingService == "escritorio_base",
+                    enabled = base?.online == true && vm.loadingService == null,
+                    onCheckedChange = { vm.toggleService("escritorio_base", it) }
+                )
             }
         }
 
         item {
             val torre = st?.arch2
             val torreOnline = torre?.online == true
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ArgusCard),
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp)
+            MagiModule(
+                sysCode = "SRV.02",
+                title = "BALTHASAR // ARCH-2",
+                subtitle = "NODO DE CÓMPUTO E INFERENCIA",
+                bigVal = if (torreOnline) "ONLINE" else "OFFLINE",
+                accent = if (torreOnline) EvaColors.EvaGreen else EvaColors.EvaRed
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("ARCH-2 (Torre)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        StatusBadge(online = torreOnline, textOn = "En línea", textOff = "Apagada")
-                    }
-
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ServiceSwitchRow(
-                        title = "Servidor Minecraft (NeoForge)",
-                        subtitle = "Puerto 25565 • Guardado automático al apagar",
+                        title = "SERVIDOR MINECRAFT (NEOFORGE)",
+                        subtitle = "Puerto 25565 • Guardado seguro al apagar",
                         checked = torre?.minecraft_activo == true,
                         isLoading = vm.loadingService == "minecraft",
                         enabled = torreOnline && vm.loadingService == null,
                         onCheckedChange = { vm.toggleService("minecraft", it) }
                     )
 
+                    HorizontalDivider(color = EvaColors.GridBorder)
+
                     val modeloText = if (!torre?.modelo_activo.isNullOrBlank()) {
-                        "En VRAM: ${torre?.modelo_activo}"
+                        "EN VRAM: ${torre?.modelo_activo}"
                     } else {
                         "Ollama + Open WebUI (:8080)"
                     }
                     ServiceSwitchRow(
-                        title = "Inteligencia Artificial Local",
+                        title = "MOTOR IA LOCAL (OLLAMA)",
                         subtitle = modeloText,
                         checked = torre?.ia_activa == true,
                         isLoading = vm.loadingService == "ia",
@@ -952,8 +978,10 @@ fun ServersTab(vm: HomelabViewModel, onRequestShutdownTorre: () -> Unit) {
                         onCheckedChange = { vm.toggleService("ia", it) }
                     )
 
+                    HorizontalDivider(color = EvaColors.GridBorder)
+
                     ServiceSwitchRow(
-                        title = "Escritorio Torre (VNC :5902)",
+                        title = "ESCRITORIO TORRE (VNC :5902)",
                         subtitle = "Libera ~400 MB de RAM al apagar",
                         checked = torre?.escritorio_activo == true,
                         isLoading = vm.loadingService == "escritorio_torre",
@@ -962,14 +990,15 @@ fun ServersTab(vm: HomelabViewModel, onRequestShutdownTorre: () -> Unit) {
                     )
 
                     if (torreOnline) {
-                        Button(
-                            onClick = onRequestShutdownTorre,
+                        Spacer(modifier = Modifier.height(4.dp))
+                        MagiTacticalButton(
+                            text = "■ APAGAR ARCH-2 DE FORMA SEGURA",
+                            accent = EvaColors.EvaRed,
+                            filled = true,
                             enabled = vm.loadingService == null,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            onClick = onRequestShutdownTorre,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Apagar ARCH-2 de forma segura")
-                        }
+                        )
                     }
                 }
             }
@@ -1003,27 +1032,31 @@ fun ConsoleTab(vm: HomelabViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(
-                selected = targetHost == "archbase",
+            MagiTacticalButton(
+                text = "ARCHBASE",
+                filled = targetHost == "archbase",
+                accent = EvaColors.EvaAmber,
                 onClick = {
                     targetHost = "archbase"
                     if (username == "archbase") username = vm.currentUser.ifBlank { "usuario" }
-                },
-                label = { Text("ArchBase") }
+                }
             )
-            FilterChip(
-                selected = targetHost == "arch2",
+            MagiTacticalButton(
+                text = "ARCH-2",
+                filled = targetHost == "arch2",
+                accent = EvaColors.EvaCyan,
                 onClick = {
                     targetHost = "arch2"
                     if (username == vm.currentUser || username == "mcuser") username = "archbase"
-                },
-                label = { Text("ARCH-2") }
+                }
             )
             OutlinedTextField(
                 value = username,
                 onValueChange = { username = it },
-                label = { Text("Usuario / Perfil") },
+                label = { Text("USUARIO SSH", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
                 singleLine = true,
+                shape = RoundedCornerShape(2.dp),
+                colors = magiTextFieldColors(),
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1035,40 +1068,37 @@ fun ConsoleTab(vm: HomelabViewModel) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (!vm.isTerminalConnected) {
-                Button(onClick = { vm.connectTerminal(targetHost, username) }) {
-                    Text("Conectar")
-                }
+                MagiTacticalButton(
+                    text = "▶ CONECTAR",
+                    filled = true,
+                    accent = EvaColors.EvaGreen,
+                    onClick = { vm.connectTerminal(targetHost, username) }
+                )
             } else {
-                OutlinedButton(onClick = { vm.disconnectTerminal() }) {
-                    Text("Desconectar")
-                }
+                MagiTacticalButton(
+                    text = "■ DESCONECTAR",
+                    accent = EvaColors.EvaRed,
+                    onClick = { vm.disconnectTerminal() }
+                )
             }
-            FilledTonalButton(onClick = { vm.sendTerminalRaw("\u0003") }, enabled = vm.isTerminalConnected) {
-                Text("Ctrl+C")
-            }
-            FilledTonalButton(onClick = { vm.sendTerminalRaw("\u0002d") }, enabled = vm.isTerminalConnected) {
-                Text("Salir tmux")
-            }
-            FilledTonalButton(onClick = { vm.sendTerminalRaw("\t") }, enabled = vm.isTerminalConnected) {
-                Text("Tab")
-            }
-            TextButton(onClick = { vm.clearTerminalScreen() }) {
-                Text("Limpiar")
-            }
+            MagiTacticalButton(text = "CTRL+C", enabled = vm.isTerminalConnected, accent = EvaColors.EvaOrange, onClick = { vm.sendTerminalRaw("\u0003") })
+            MagiTacticalButton(text = "SALIR TMUX", enabled = vm.isTerminalConnected, accent = EvaColors.EvaAmber, onClick = { vm.sendTerminalRaw("\u0002d") })
+            MagiTacticalButton(text = "TAB", enabled = vm.isTerminalConnected, accent = EvaColors.EvaCyan, onClick = { vm.sendTerminalRaw("\t") })
+            MagiTacticalButton(text = "LIMPIAR", accent = EvaColors.TextDim, onClick = { vm.clearTerminalScreen() })
         }
 
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF0A0A0D))
-                .border(1.dp, ArgusBorder, RoundedCornerShape(10.dp))
+                .background(Color(0xFF050608))
+                .border(1.dp, EvaColors.EvaAmber)
+                .magiBrackets(color = EvaColors.EvaOrange, bracketLength = 7.dp)
                 .padding(10.dp)
         ) {
             Text(
                 text = vm.terminalOutput,
-                color = Color(0xFF4ADE80),
+                color = EvaColors.EvaGreen,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
@@ -1086,26 +1116,35 @@ fun ConsoleTab(vm: HomelabViewModel) {
             OutlinedTextField(
                 value = commandInput,
                 onValueChange = { commandInput = it },
-                placeholder = { Text(if (hideInput) "Escribe contraseña..." else "Escribe comando (ej. ls, prender-mc)...") },
+                placeholder = {
+                    Text(
+                        text = if (hideInput) "CONTRASEÑA OCULTA..." else "COMANDO (EJ. LS, OLLAMA LIST)...",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp
+                    )
+                },
                 singleLine = true,
+                shape = RoundedCornerShape(2.dp),
+                colors = magiTextFieldColors(),
                 visualTransformation = if (hideInput) PasswordVisualTransformation() else VisualTransformation.None,
                 trailingIcon = {
                     TextButton(onClick = { hideInput = !hideInput }) {
-                        Text(if (hideInput) "Ver" else "Clave", fontSize = 11.sp)
+                        Text(if (hideInput) "VER" else "CLAVE", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = EvaColors.EvaAmber)
                     }
                 },
                 modifier = Modifier.weight(1f)
             )
-            FilledIconButton(
+            MagiTacticalButton(
+                text = "▶",
+                filled = true,
                 enabled = vm.isTerminalConnected,
                 onClick = {
                     vm.sendTerminalRaw(commandInput + "\n")
                     commandInput = ""
                     hideInput = false
-                }
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "Enviar")
-            }
+                },
+                modifier = Modifier.height(52.dp)
+            )
         }
     }
 }
@@ -1136,76 +1175,61 @@ fun DesktopsTab(vm: HomelabViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(
-                selected = !isTorre,
-                onClick = { selectedHost = "archbase" },
-                label = { Text("ArchBase (${vm.currentUser})") }
+            MagiTacticalButton(
+                text = "ARCHBASE (${vm.currentUser})",
+                filled = !isTorre,
+                accent = EvaColors.EvaAmber,
+                onClick = { selectedHost = "archbase" }
             )
-            FilterChip(
-                selected = isTorre,
-                onClick = { selectedHost = "arch2" },
-                label = { Text("ARCH-2 (${vm.currentUser})") }
+            MagiTacticalButton(
+                text = "ARCH-2 (${vm.currentUser})",
+                filled = isTorre,
+                accent = EvaColors.EvaCyan,
+                onClick = { selectedHost = "arch2" }
             )
             Spacer(modifier = Modifier.weight(1f))
             if (isVncActive) {
-                FilledTonalButton(onClick = { reloadNonce++ }) {
-                    Text("Recargar", fontSize = 12.sp)
-                }
+                MagiTacticalButton(text = "↻ RECARGAR", accent = EvaColors.EvaGreen, onClick = { reloadNonce++ })
             }
         }
 
-        if (vm.apiKey.isBlank()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Inicia sesión en los ajustes superiores.", color = Color.Gray)
-            }
-        } else if (!isHostOnline) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ArgusCard),
-                modifier = Modifier.fillMaxWidth()
+        if (!isHostOnline) {
+            MagiModule(
+                sysCode = "VNC.ERR",
+                title = if (isTorre) "ARCH-2 FUERA DE LÍNEA" else "ARCHBASE SIN ENLACE",
+                subtitle = "ENLACE DE VIDEO NO DISPONIBLE",
+                bigVal = "OFFLINE",
+                accent = EvaColors.EvaRed
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (isTorre) "ARCH-2 está apagada" else "ArchBase sin conexión",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Enciende el equipo primero para poder iniciar su escritorio virtual.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
-                    )
-                }
+                Text(
+                    text = "Enciende el nodo primero para inicializar su servidor gráfico XFCE.",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = EvaColors.TextDim
+                )
             }
         } else if (!isVncActive) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ArgusCard),
-                modifier = Modifier.fillMaxWidth()
+            MagiModule(
+                sysCode = "VNC.IDLE",
+                title = "ENTORNO GRÁFICO DETENIDO",
+                subtitle = if (isTorre) "NODO BALTHASAR (ARCH-2)" else "NODO MELCHIOR (ARCHBASE)",
+                bigVal = "STANDBY",
+                accent = EvaColors.EvaAmber
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "Escritorio XFCE apagado en ${if (isTorre) "ARCH-2" else "ArchBase"}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "El entorno gráfico está detenido para ahorrar ~400 MB de RAM. Enciéndelo para conectarte con noVNC.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
-                    )
-                    Button(
-                        onClick = { vm.toggleService(serviceKey, true) },
-                        enabled = !isToggling,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (isToggling) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Encendiendo escritorio...")
-                        } else {
-                            Text("Encender escritorio virtual")
-                        }
-                    }
-                }
+                Text(
+                    text = "El escritorio XFCE está apagado para conservar ~400 MB de RAM.",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = EvaColors.TextDim
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                MagiTacticalButton(
+                    text = if (isToggling) "INICIALIZANDO ENTORNO..." else "▶ ENCENDER ESCRITORIO VIRTUAL",
+                    filled = true,
+                    enabled = !isToggling,
+                    onClick = { vm.toggleService(serviceKey, true) },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         } else {
             val cleanBase = vm.baseUrl.trimEnd('/')
@@ -1217,9 +1241,9 @@ fun DesktopsTab(vm: HomelabViewModel) {
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF0A0A0D))
-                    .border(1.dp, ArgusBorder, RoundedCornerShape(12.dp))
+                    .background(EvaColors.VoidBg)
+                    .border(1.dp, EvaColors.EvaAmber)
+                    .magiBrackets(color = EvaColors.EvaOrange, bracketLength = 7.dp)
             ) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -1263,7 +1287,7 @@ fun DesktopsTab(vm: HomelabViewModel) {
 }
 
 // ==========================================
-// PESTAÑA 5: VIDEOS Y SERIES (ARCHBASE CINEMA)
+// PESTAÑA 5: VIDEOS Y SERIES
 // ==========================================
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -1280,7 +1304,7 @@ fun VideosTab(vm: HomelabViewModel) {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                setBackgroundColor(android.graphics.Color.parseColor("#0B0F19"))
+                setBackgroundColor(android.graphics.Color.parseColor("#07080B"))
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
@@ -1318,25 +1342,31 @@ fun KavitaTab(vm: HomelabViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp),
-            placeholder = { Text("Buscar libro o manga en Kavita...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            placeholder = { Text("FILTRAR ARCHIVO O MANGA EN KAVITA...", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = EvaColors.EvaAmber) },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
                     IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Default.Close, contentDescription = "Limpiar")
+                        Icon(Icons.Default.Close, contentDescription = "Limpiar", tint = EvaColors.EvaRed)
                     }
                 }
             },
-            singleLine = true
+            singleLine = true,
+            shape = RoundedCornerShape(2.dp),
+            colors = magiTextFieldColors()
         )
 
         if (vm.isLoadingFiles) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                color = EvaColors.EvaAmber,
+                trackColor = EvaColors.VoidBg,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         if (filtered.isEmpty() && !vm.isLoadingFiles) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No se encontraron archivos en Kavita.", color = Color.Gray)
+                Text("SIN REGISTROS EN EL ARCHIVO KAVITA.", fontFamily = FontFamily.Monospace, color = EvaColors.TextDim)
             }
         } else {
             LazyColumn(
@@ -1344,24 +1374,38 @@ fun KavitaTab(vm: HomelabViewModel) {
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
                 items(filtered) { file ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = ArgusCard),
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(EvaColors.CardBg)
+                            .border(1.dp, EvaColors.GridBorder)
+                            .magiBrackets(color = EvaColors.EvaAmber, bracketLength = 6.dp)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(file.nombre, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("${file.extension} • ${file.tamano_mb} MB • ${file.biblioteca}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                            }
-                            FilledTonalButton(onClick = { vm.downloadKavitaFile(file) }) {
-                                Text("Bajar")
-                            }
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = file.nombre,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = EvaColors.TextMain,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "${file.extension.uppercase()} • ${file.tamano_mb} MB • ${file.biblioteca.uppercase()}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = EvaColors.TextDim
+                            )
                         }
+                        MagiTacticalButton(
+                            text = "⬇ BAJAR",
+                            accent = EvaColors.EvaCyan,
+                            onClick = { vm.downloadKavitaFile(file) }
+                        )
                     }
                 }
             }
@@ -1391,30 +1435,35 @@ fun ChatTab(vm: HomelabViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0F172A))
+            .background(EvaColors.VoidBg)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFF090D16))
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .background(EvaColors.PanelBg)
+                .border(1.dp, EvaColors.GridBorder)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "ArchBase Workspace • ${vm.currentUser}",
-                color = Color(0xFF94A3B8),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MagiHexAvatar(title = vm.currentUser.ifBlank { "OP" }, isOnline = true, size = 28.dp)
+                Text(
+                    text = "CANAL ENCRIPTADO // ${vm.currentUser.uppercase()}",
+                    color = EvaColors.EvaAmber,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             IconButton(
                 onClick = { webViewRef?.reload() },
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(28.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Refresh,
                     contentDescription = "Recargar chat",
-                    tint = Color(0xFF94A3B8),
+                    tint = EvaColors.EvaCyan,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1430,7 +1479,7 @@ fun ChatTab(vm: HomelabViewModel) {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    setBackgroundColor(android.graphics.Color.parseColor("#111827"))
+                    setBackgroundColor(android.graphics.Color.parseColor("#07080B"))
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.allowFileAccess = true
@@ -1491,29 +1540,59 @@ fun ServiceSwitchRow(
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            Text(title, fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = EvaColors.TextMain)
+            Text(subtitle, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = EvaColors.TextDim)
         }
         if (isLoading) {
-            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = EvaColors.EvaAmber)
         } else {
-            Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = EvaColors.VoidBg,
+                    checkedTrackColor = EvaColors.EvaAmber,
+                    uncheckedThumbColor = EvaColors.TextDim,
+                    uncheckedTrackColor = EvaColors.InputBg,
+                    uncheckedBorderColor = EvaColors.GridBorder
+                )
+            )
         }
     }
 }
 
 @Composable
 fun StatusBadge(online: Boolean, textOn: String, textOff: String) {
-    val bgColor = if (online) Color(0xFF1B5E20) else Color(0xFF7F0000)
-    Surface(color = bgColor, shape = RoundedCornerShape(8.dp)) {
+    val accent = if (online) EvaColors.EvaGreen else EvaColors.EvaRed
+    Box(
+        modifier = Modifier
+            .background(EvaColors.VoidBg)
+            .border(1.dp, accent)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
         Text(
             text = if (online) textOn else textOff,
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            color = accent,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp
         )
     }
 }
+
+@Composable
+fun magiTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = EvaColors.EvaAmber,
+    unfocusedBorderColor = EvaColors.GridBorder,
+    focusedContainerColor = EvaColors.InputBg,
+    unfocusedContainerColor = EvaColors.InputBg,
+    focusedTextColor = EvaColors.TextMain,
+    unfocusedTextColor = EvaColors.TextMain,
+    focusedLabelColor = EvaColors.EvaAmber,
+    unfocusedLabelColor = EvaColors.TextDim,
+    cursorColor = EvaColors.EvaAmber
+)
 
 @Composable
 fun ConfigDialog(
@@ -1533,8 +1612,9 @@ fun ConfigDialog(
     var isError by remember { mutableStateOf(false) }
 
     AlertDialog(
+        containerColor = EvaColors.CardBg,
         onDismissRequest = onDismiss,
-        title = { Text("Conexión y Cuenta") },
+        title = { Text("PARÁMETROS DE ENLACE MAGI", fontFamily = FontFamily.Monospace, color = EvaColors.EvaAmber, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1543,33 +1623,40 @@ fun ConfigDialog(
                 OutlinedTextField(
                     value = urlInput,
                     onValueChange = { urlInput = it },
-                    label = { Text("URL de ArchBase") },
-                    singleLine = true
+                    label = { Text("URL NODO ARCHBASE", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(2.dp),
+                    colors = magiTextFieldColors()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { urlInput = "http://100.x.x.x:5050/" }) { Text("Tailscale") }
-                    TextButton(onClick = { urlInput = "http://192.168.1.x:5050/" }) { Text("Wi-Fi Local") }
+                    MagiTacticalButton(text = "TAILSCALE", accent = EvaColors.EvaAmber, onClick = { urlInput = "http://100.117.171.48:5050/" }, modifier = Modifier.weight(1f))
+                    MagiTacticalButton(text = "WI-FI LOCAL", accent = EvaColors.EvaCyan, onClick = { urlInput = "http://192.168.1.86:5050/" }, modifier = Modifier.weight(1f))
                 }
                 OutlinedTextField(
                     value = userInput,
                     onValueChange = { userInput = it },
-                    label = { Text("Usuario") },
-                    singleLine = true
+                    label = { Text("OPERADOR", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(2.dp),
+                    colors = magiTextFieldColors()
                 )
                 OutlinedTextField(
                     value = passInput,
                     onValueChange = { passInput = it },
-                    label = { Text("Contraseña") },
+                    label = { Text("CLAVE DE ACCESO", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
                     visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true
+                    singleLine = true,
+                    shape = RoundedCornerShape(2.dp),
+                    colors = magiTextFieldColors()
                 )
                 Text(
-                    text = "Sesión activa: $currentUser (${allowedTabs.joinToString(", ")})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
+                    text = "ACTIVO: ${currentUser.uppercase()} [${allowedTabs.joinToString(", ").uppercase()}]",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = EvaColors.TextDim
                 )
 
-                HorizontalDivider(color = ArgusBorder)
+                HorizontalDivider(color = EvaColors.GridBorder)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1577,50 +1664,56 @@ fun ConfigDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Versión v$appVersion",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
+                        text = "BUILD v$appVersion",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = EvaColors.TextDim
                     )
-                    OutlinedButton(
+                    MagiTacticalButton(
+                        text = if (isCheckingUpdate) "ESCANEANDO..." else "BUSCAR UPDATE",
+                        accent = EvaColors.EvaCyan,
                         enabled = !isCheckingUpdate,
                         onClick = onCheckUpdates
-                    ) {
-                        Text(if (isCheckingUpdate) "Buscando..." else "Buscar actualizaciones", fontSize = 12.sp)
-                    }
+                    )
                 }
 
                 if (statusMsg.isNotEmpty()) {
                     Text(
                         text = statusMsg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isError) MaterialTheme.colorScheme.error else ColorNet
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = if (isError) EvaColors.EvaRed else EvaColors.EvaGreen
                     )
                 }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onLogin(urlInput, userInput, passInput) { ok, msg ->
-                    isError = !ok
-                    statusMsg = msg
-                    if (ok) {
-                        passInput = ""
-                        onDismiss()
+            MagiTacticalButton(
+                text = "SINCRONIZAR",
+                filled = true,
+                onClick = {
+                    onLogin(urlInput, userInput, passInput) { ok, msg ->
+                        isError = !ok
+                        statusMsg = msg
+                        if (ok) {
+                            passInput = ""
+                            onDismiss()
+                        }
                     }
                 }
-            }) { Text("Iniciar sesión") }
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cerrar") }
+            MagiTacticalButton(text = "CERRAR", accent = EvaColors.TextDim, onClick = onDismiss)
         }
     )
 }
 
 // ==========================================
-// PANTALLA PRINCIPAL DE INICIO DE SESIÓN
+// PANTALLA DE INICIO DE SESIÓN MAGI-01
 // ==========================================
 @Composable
-fun LoginScreen(vm: HomelabViewModel) {
+fun MagiLoginScreen(vm: HomelabViewModel) {
     var urlInput by remember { mutableStateOf(vm.baseUrl) }
     var userInput by remember { mutableStateOf("") }
     var passInput by remember { mutableStateOf("") }
@@ -1631,117 +1724,137 @@ fun LoginScreen(vm: HomelabViewModel) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ArgusBg)
-            .padding(20.dp),
+            .background(EvaColors.VoidBg)
+            .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = ArgusCard),
-            shape = RoundedCornerShape(16.dp),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, ArgusBorder, RoundedCornerShape(16.dp))
+                .background(EvaColors.CardBg)
+                .border(1.dp, EvaColors.EvaAmber)
+                .magiBrackets(color = EvaColors.EvaOrange, bracketLength = 10.dp)
+                .padding(18.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxWidth()
+                    .background(EvaColors.EvaAmber)
+                    .padding(vertical = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Olezis • Homelab",
-                    style = MaterialTheme.typography.headlineSmall,
+                    text = "NERV // SISTEMA CENTRAL MAGI-01",
+                    fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    fontSize = 12.sp,
+                    color = EvaColors.VoidBg
+                )
+            }
+
+            Column {
+                Text(
+                    text = "TERMINAL DE CONTROL OLEZIS",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = EvaColors.TextMain
                 )
                 Text(
-                    text = "Inicia sesión para administrar ArchBase y ARCH-2",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
+                    text = "AUTENTICACIÓN REQUERIDA PARA ENLACE DE NODOS",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = EvaColors.TextDim
                 )
-
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("Servidor ArchBase") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = urlInput.contains("100."),
-                        onClick = { urlInput = "http://100.x.x.x:5050/" },
-                        label = { Text("Tailscale") }
-                    )
-                    FilterChip(
-                        selected = urlInput.contains("192.168."),
-                        onClick = { urlInput = "http://192.168.1.x:5050/" },
-                        label = { Text("Wi-Fi Local") }
-                    )
-                }
-
-                OutlinedTextField(
-                    value = userInput,
-                    onValueChange = { userInput = it },
-                    label = { Text("Usuario") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = passInput,
-                    onValueChange = { passInput = it },
-                    label = { Text("Contraseña") },
-                    singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        TextButton(onClick = { showPassword = !showPassword }) {
-                            Text(if (showPassword) "Ocultar" else "Ver", fontSize = 11.sp)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (errorMsg.isNotEmpty()) {
-                    Text(
-                        text = errorMsg,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-
-                Button(
-                    enabled = !isLoading && userInput.isNotBlank() && passInput.isNotBlank(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    onClick = {
-                        isLoading = true
-                        errorMsg = ""
-                        vm.loginWithUser(urlInput.trim(), userInput.trim(), passInput) { ok, msg ->
-                            isLoading = false
-                            if (ok) {
-                                vm.refreshStatus()
-                            } else {
-                                errorMsg = msg
-                            }
-                        }
-                    }
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Conectando...")
-                    } else {
-                        Text("Iniciar sesión", fontWeight = FontWeight.Bold)
-                    }
-                }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MagiTacticalButton(
+                    text = "[ TAILSCALE VPN ]",
+                    filled = urlInput.contains("100."),
+                    accent = EvaColors.EvaAmber,
+                    onClick = { urlInput = "http://100.117.171.48:5050/" },
+                    modifier = Modifier.weight(1f)
+                )
+                MagiTacticalButton(
+                    text = "[ RED LOCAL LAN ]",
+                    filled = urlInput.contains("192.168."),
+                    accent = EvaColors.EvaCyan,
+                    onClick = { urlInput = "http://192.168.1.86:5050/" },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            OutlinedTextField(
+                value = urlInput,
+                onValueChange = { urlInput = it },
+                label = { Text("NODO DE ENLACE (ARCHBASE)", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(2.dp),
+                colors = magiTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = userInput,
+                onValueChange = { userInput = it },
+                label = { Text("ID DE OPERADOR", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(2.dp),
+                colors = magiTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = passInput,
+                onValueChange = { passInput = it },
+                label = { Text("CÓDIGO DE ACCESO", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(2.dp),
+                colors = magiTextFieldColors(),
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    TextButton(onClick = { showPassword = !showPassword }) {
+                        Text(if (showPassword) "OCULTAR" else "VER", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = EvaColors.EvaAmber)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (errorMsg.isNotEmpty()) {
+                Text(
+                    text = "ERROR DE ENLACE: $errorMsg",
+                    color = EvaColors.EvaRed,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
+            }
+
+            MagiTacticalButton(
+                text = if (isLoading) "SINCRONIZANDO ENLACE..." else "▶ INICIAR SINCRONIZACIÓN",
+                filled = true,
+                enabled = !isLoading && userInput.isNotBlank() && passInput.isNotBlank(),
+                onClick = {
+                    isLoading = true
+                    errorMsg = ""
+                    vm.loginWithUser(urlInput.trim(), userInput.trim(), passInput) { ok, msg ->
+                        isLoading = false
+                        if (ok) {
+                            vm.refreshStatus()
+                        } else {
+                            errorMsg = msg
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+            )
         }
     }
 }
