@@ -115,6 +115,7 @@ fun MagiTopBanner(
     torreOnline: Boolean,
     hasError: Boolean
 ) {
+    val isAdmin = username.trim().equals("yuriel", ignoreCase = true)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -128,18 +129,36 @@ fun MagiTopBanner(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .background(if (hasError) EvaColors.EvaRed else EvaColors.EvaAmber)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "MAGI-01 // NERV",
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = EvaColors.VoidBg
-                )
+                Box(
+                    modifier = Modifier
+                        .background(if (hasError) EvaColors.EvaRed else EvaColors.EvaAmber)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "MAGI-01 // NERV",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = EvaColors.VoidBg
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .border(1.dp, if (isAdmin) EvaColors.EvaCyan else EvaColors.TextDim)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = if (isAdmin) "LVL:ADMIN" else "LVL:STD",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        color = if (isAdmin) EvaColors.EvaCyan else EvaColors.TextDim
+                    )
+                }
             }
 
             Text(
@@ -253,7 +272,7 @@ fun MagiModule(
                     text = bigVal,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 19.sp,
+                    fontSize = 18.sp,
                     color = accent
                 )
             }
@@ -337,63 +356,9 @@ fun MagiTacticalButton(
             text = text.uppercase(),
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 11.sp
+            fontSize = 11.sp,
+            maxLines = 1
         )
-    }
-}
-
-/** Barra inferior de navegación con códigos [01]..[06] */
-@Composable
-fun MagiBottomNavBar(
-    tabs: List<String>,
-    selectedTab: String,
-    onSelect: (String) -> Unit
-) {
-    val codeMap = mapOf(
-        "monitor" to "[01]",
-        "servicios" to "[02]",
-        "consola" to "[03]",
-        "vnc" to "[04]",
-        "kavita" to "[05]",
-        "chat" to "[06]"
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(EvaColors.PanelBg)
-            .border(1.dp, EvaColors.GridBorder)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        tabs.forEach { tab ->
-            val active = tab == selectedTab
-            val code = codeMap[tab] ?: "[00]"
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .background(if (active) EvaColors.ActiveFill else EvaColors.CardBg)
-                    .border(1.dp, if (active) EvaColors.EvaAmber else EvaColors.GridBorder)
-                    .clickable { onSelect(tab) }
-                    .padding(vertical = 6.dp, horizontal = 2.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = code,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.sp,
-                    color = if (active) EvaColors.EvaOrange else EvaColors.TextDim
-                )
-                Text(
-                    text = tab.uppercase(),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.5.sp,
-                    color = if (active) EvaColors.EvaAmber else EvaColors.TextMain,
-                    maxLines = 1
-                )
-            }
-        }
     }
 }
 
@@ -431,8 +396,16 @@ fun MagiHexAvatar(title: String, isOnline: Boolean = false, size: Dp = 38.dp) {
             drawPath(path, color = accent, style = Stroke(width = 1.5.dp.toPx()))
 
             if (isOnline) {
-                drawCircle(EvaColors.VoidBg, radius = 5.dp.toPx(), center = Offset(this.size.width - 4.dp.toPx(), this.size.height - 4.dp.toPx()))
-                drawCircle(EvaColors.EvaGreen, radius = 3.5.dp.toPx(), center = Offset(this.size.width - 4.dp.toPx(), this.size.height - 4.dp.toPx()))
+                drawCircle(
+                    EvaColors.VoidBg,
+                    radius = 5.dp.toPx(),
+                    center = Offset(this.size.width - 4.dp.toPx(), this.size.height - 4.dp.toPx())
+                )
+                drawCircle(
+                    EvaColors.EvaGreen,
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(this.size.width - 4.dp.toPx(), this.size.height - 4.dp.toPx())
+                )
             }
         }
         Text(

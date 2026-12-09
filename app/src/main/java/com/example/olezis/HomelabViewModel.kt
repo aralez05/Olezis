@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
@@ -112,10 +113,64 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
     )
         private set
 
+    val isAdminUser: Boolean
+        get() = currentUser.trim().equals("yuriel", ignoreCase = true)
+
+    // --- ESTADO DE IA CHAT (1x) ---
+    var iaModelsData by mutableStateOf(IaModelsResponse())
+        private set
+    var isLoadingIaModels by mutableStateOf(false)
+        private set
+    var selectedChatModel by mutableStateOf("")
+        private set
+    var chatReasoningMode by mutableStateOf("razonar")
+        private set
+    var iaChatsList by mutableStateOf<List<IaChatSummary>>(emptyList())
+        private set
+    var activeIaChat by mutableStateOf<IaChatSession?>(null)
+        private set
+    var isSendingIaChat by mutableStateOf(false)
+        private set
+    var isPreloadingModel by mutableStateOf(false)
+        private set
+
+    // --- ESTADO DE SISTEMA MAGI (3x IA + SESIONES) ---
+    var melchiorModel by mutableStateOf("")
+        private set
+    var balthasarModel by mutableStateOf("")
+        private set
+    var casperModel by mutableStateOf("")
+        private set
+    var magiThinkingLevel by mutableStateOf("bajo")
+        private set
+    var magiDiscussionRounds by mutableIntStateOf(1)
+        private set
+    var magiReasoningMode by mutableStateOf("razonar")
+        private set
+    var magiResourceCheck by mutableStateOf<MagiCheckResponse?>(null)
+        private set
+    var isCheckingMagi by mutableStateOf(false)
+        private set
+    var isDeliberatingMagi by mutableStateOf(false)
+        private set
+    var magiResult by mutableStateOf<MagiDeliberateResponse?>(null)
+        private set
+
+    var magiSessionsList by mutableStateOf<List<MagiSessionSummary>>(emptyList())
+        private set
+    var activeMagiSessionId by mutableStateOf<String?>(null)
+        private set
+    var activeMagiSessionTitle by mutableStateOf("")
+        private set
+    var magiPreviousTurns by mutableStateOf<List<MagiTurnRecord>>(emptyList())
+        private set
+    var isLoadingMagiSessions by mutableStateOf(false)
+        private set
+
     private var activeWebSocket: WebSocket? = null
 
     init {
-        // Verifica actualizaciones en GitHub al abrir la app
+        enforceUserRoleLimits()
         checkForUpdates(silent = true)
 
         viewModelScope.launch {
@@ -125,6 +180,24 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
                 }
                 delay(3.seconds)
             }
+        }
+    }
+
+    /** Aplica los mismos límites de rol que el cliente desktop (yuriel = sin restricciones) */
+    fun enforceUserRoleLimits() {
+        if (isAdminUser) return
+        if (magiThinkingLevel != "bajo" && magiThinkingLevel != "normal") {
+            magiThinkingLevel = "normal"
+        }
+        val maxR = if (magiThinkingLevel == "bajo") 5 else 2
+        if (magiDiscussionRounds > maxR) {
+            magiDiscussionRounds = maxR
+        }
+        if (magiReasoningMode != "rapido" && magiReasoningMode != "razonar") {
+            magiReasoningMode = "razonar"
+        }
+        if (chatReasoningMode != "rapido" && chatReasoningMode != "razonar") {
+            chatReasoningMode = "razonar"
         }
     }
 
@@ -143,6 +216,7 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
             .apply()
         refreshStatus()
         refreshKavitaFiles()
+        refreshIaCatalogAndChats()
     }
 
     fun refreshStatus(silent: Boolean = false) {
@@ -160,6 +234,7 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
                     val me = service.getMe(apiKey)
                     currentUser = me.username
                     allowedTabs = me.tabs
+                    enforceUserRoleLimits()
                     prefs.edit()
                         .putString("username", me.username)
                         .putString("allowed_tabs", me.tabs.joinToString(","))
@@ -221,6 +296,9 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 refreshStatus()
+                if (servicio == "ia" || servicio == "minecraft" || servicio == "torre") {
+                    refreshIaCatalogAndChats()
+                }
             } catch (e: Exception) {
                 snackbarMessage = "Error al controlar $servicio: ${e.localizedMessage}"
             } finally {
@@ -233,6 +311,322 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
         vncInstructions = null
         vncSshCommand = null
         vncAddress = null
+    }
+
+    // --- CATÁLOGO DE MODELOS IA, CHAT CON HISTORIAL Y SISTEMA MAGI ---
+    fun refreshIaCatalogAndChats() {
+        if (apiKey.isBlank()) return
+        enforceUserRoleLimits()
+        isLoadingIaModels = true
+        viewModelScope.launch {
+            try {
+                val api = ApiClient.getService(baseUrl)
+                val modelsRes = api.getIaModels(apiKey)
+                iaModelsData = modelsRes
+
+                val defaultModel = modelsRes.modelos.firstOrNull { it.activo_en_vram }?.nombre
+                    ?: modelsRes.modelos.firstOrNull { it.factible }?.nombre
+                    ?: modelsRes.modelos.firstOrNull()?.nombre
+                    ?: ""
+
+                if (selectedChatModel.isBlank() && defaultModel.isNotBlank()) {
+                    selectedChatModel = defaultModel
+                }
+                if (melchiorModel.isBlank() && defaultModel.isNotBlank()) {
+                    melchiorModel = defaultModel
+                    balthasarModel = defaultModel
+                    casperModel = defaultModel
+                }
+
+                try {
+                    iaChatsList = api.getIaChats(apiKey).chats
+                } catch (_: Exception) { }
+
+                try {
+                    magiSessionsList = api.getMagiSessions(apiKey).sessions
+                } catch (_: Exception) { }
+
+                if (melchiorModel.isNotBlank()) {
+                    verifyMagiFeasibility()
+                }
+            } catch (e: Exception) {
+                snackbarMessage = "Error sincronizando catálogo IA: ${e.localizedMessage}"
+            } finally {
+                isLoadingIaModels = false
+            }
+        }
+    }
+
+    fun selectChatModel(modelName: String) {
+        selectedChatModel = modelName
+    }
+    @JvmName("updateChatReasoningMode")
+    fun setChatReasoningMode(mode: String) {
+        chatReasoningMode = if (!isAdminUser && mode == "profundo") "razonar" else mode
+    }
+
+    fun preloadModelInVram(modelName: String) {
+        if (apiKey.isBlank() || modelName.isBlank() || isPreloadingModel) return
+        isPreloadingModel = true
+        viewModelScope.launch {
+            try {
+                val res = ApiClient.getService(baseUrl).loadIaModel(apiKey, IaLoadRequest(modelName))
+                snackbarMessage = res.mensaje
+                refreshIaCatalogAndChats()
+            } catch (e: Exception) {
+                snackbarMessage = "Error cargando en VRAM: ${e.localizedMessage}"
+            } finally {
+                isPreloadingModel = false
+            }
+        }
+    }
+
+    fun unloadModelFromVram(modelName: String) {
+        if (apiKey.isBlank() || modelName.isBlank() || isPreloadingModel) return
+        isPreloadingModel = true
+        viewModelScope.launch {
+            try {
+                val res = ApiClient.getService(baseUrl).unloadIaModel(apiKey, IaLoadRequest(modelName))
+                snackbarMessage = res.mensaje.ifBlank { "VRAM liberada" }
+                refreshIaCatalogAndChats()
+            } catch (e: Exception) {
+                snackbarMessage = "Error descargando de VRAM: ${e.localizedMessage}"
+            } finally {
+                isPreloadingModel = false
+            }
+        }
+    }
+
+    fun startNewIaChat() {
+        activeIaChat = null
+    }
+
+    fun openIaChat(chatId: String) {
+        if (apiKey.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val session = ApiClient.getService(baseUrl).getIaChatDetail(apiKey, chatId)
+                activeIaChat = session
+                if (session.model.isNotBlank()) {
+                    selectedChatModel = session.model
+                }
+            } catch (e: Exception) {
+                snackbarMessage = "No se pudo abrir el chat: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun deleteIaChat(chatId: String) {
+        if (apiKey.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val api = ApiClient.getService(baseUrl)
+                api.deleteIaChat(apiKey, chatId)
+                if (activeIaChat?.id == chatId) {
+                    activeIaChat = null
+                }
+                iaChatsList = api.getIaChats(apiKey).chats
+            } catch (e: Exception) {
+                snackbarMessage = "Error eliminando chat: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun sendIaPrompt(prompt: String) {
+        if (apiKey.isBlank() || prompt.isBlank() || selectedChatModel.isBlank() || isSendingIaChat) return
+        isSendingIaChat = true
+        viewModelScope.launch {
+            try {
+                val api = ApiClient.getService(baseUrl)
+                val updated = api.sendIaChat(
+                    apiKey,
+                    IaChatSendRequest(
+                        chat_id = activeIaChat?.id,
+                        model = selectedChatModel,
+                        message = prompt.trim(),
+                        reasoning_mode = chatReasoningMode
+                    )
+                )
+                activeIaChat = updated
+                iaChatsList = api.getIaChats(apiKey).chats
+                refreshIaCatalogAndChats()
+            } catch (e: Exception) {
+                snackbarMessage = "Error de respuesta IA: ${e.localizedMessage}"
+            } finally {
+                isSendingIaChat = false
+            }
+        }
+    }
+
+    // --- CONTROLES Y SESIONES DEL SISTEMA MAGI (3x IA) ---
+    fun setMagiNodeModel(node: String, model: String) {
+        when (node) {
+            "melchior" -> melchiorModel = model
+            "balthasar" -> balthasarModel = model
+            "casper" -> casperModel = model
+            "all" -> {
+                melchiorModel = model
+                balthasarModel = model
+                casperModel = model
+            }
+        }
+        verifyMagiFeasibility()
+    }
+
+    fun setMagiEffortAndRounds(level: String, rounds: Int) {
+        val cleanLvl = level.lowercase()
+        magiThinkingLevel = if (!isAdminUser && cleanLvl != "bajo" && cleanLvl != "normal") "normal" else cleanLvl
+        val maxAllowed = if (isAdminUser) 10 else if (magiThinkingLevel == "bajo") 5 else 2
+        magiDiscussionRounds = rounds.coerceIn(1, maxAllowed)
+    }
+
+    @JvmName("updateMagiReasoningMode")
+    fun setMagiReasoningMode(mode: String) {
+        magiReasoningMode = if (!isAdminUser && mode == "profundo") "razonar" else mode
+    }
+
+    fun startNewMagiSession() {
+        activeMagiSessionId = null
+        activeMagiSessionTitle = ""
+        magiPreviousTurns = emptyList()
+        magiResult = null
+    }
+
+    fun refreshMagiSessions() {
+        if (apiKey.isBlank() || isLoadingMagiSessions) return
+        isLoadingMagiSessions = true
+        viewModelScope.launch {
+            try {
+                magiSessionsList = ApiClient.getService(baseUrl).getMagiSessions(apiKey).sessions
+            } catch (e: Exception) {
+                snackbarMessage = "Error cargando sesiones MAGI: ${e.localizedMessage}"
+            } finally {
+                isLoadingMagiSessions = false
+            }
+        }
+    }
+
+    fun openMagiSession(sessionId: String) {
+        if (apiKey.isBlank()) return
+        isLoadingMagiSessions = true
+        viewModelScope.launch {
+            try {
+                val detail = ApiClient.getService(baseUrl).getMagiSessionDetail(apiKey, sessionId)
+                activeMagiSessionId = detail.id
+                activeMagiSessionTitle = detail.title
+                magiPreviousTurns = detail.turns
+                if (detail.melchior_model.isNotBlank()) melchiorModel = detail.melchior_model
+                if (detail.balthasar_model.isNotBlank()) balthasarModel = detail.balthasar_model
+                if (detail.casper_model.isNotBlank()) casperModel = detail.casper_model
+
+                detail.turns.lastOrNull()?.let { last ->
+                    magiResult = MagiDeliberateResponse(
+                        question = last.question,
+                        thinking_level = last.thinking_level,
+                        discussion_rounds = last.discussion_rounds,
+                        rounds_log = last.rounds_log,
+                        melchior = last.melchior,
+                        balthasar = last.balthasar,
+                        casper = last.casper,
+                        resolution = last.resolution,
+                        session_id = detail.id,
+                        session_title = detail.title,
+                        turn_number = last.turn_number,
+                        turns = detail.turns
+                    )
+                }
+                verifyMagiFeasibility()
+            } catch (e: Exception) {
+                snackbarMessage = "No se pudo abrir la sesión MAGI: ${e.localizedMessage}"
+            } finally {
+                isLoadingMagiSessions = false
+            }
+        }
+    }
+
+    fun deleteMagiSession(sessionId: String) {
+        if (apiKey.isBlank()) return
+        viewModelScope.launch {
+            try {
+                ApiClient.getService(baseUrl).deleteMagiSession(apiKey, sessionId)
+                magiSessionsList = magiSessionsList.filterNot { it.id == sessionId }
+                if (activeMagiSessionId == sessionId) {
+                    startNewMagiSession()
+                }
+                snackbarMessage = "Sesión MAGI eliminada"
+            } catch (e: Exception) {
+                snackbarMessage = "Error eliminando sesión MAGI: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun verifyMagiFeasibility() {
+        if (apiKey.isBlank() || melchiorModel.isBlank() || balthasarModel.isBlank() || casperModel.isBlank()) return
+        isCheckingMagi = true
+        viewModelScope.launch {
+            try {
+                magiResourceCheck = ApiClient.getService(baseUrl).checkMagiResources(
+                    apiKey,
+                    MagiCheckRequest(melchiorModel, balthasarModel, casperModel)
+                )
+            } catch (e: Exception) {
+                magiResourceCheck = MagiCheckResponse(
+                    viable = false,
+                    titulo_estado = "ERROR DE VERIFICACIÓN",
+                    detalle_recursos = e.localizedMessage ?: "Sin respuesta de ArchBase"
+                )
+            } finally {
+                isCheckingMagi = false
+            }
+        }
+    }
+
+    fun executeMagiDeliberation(question: String) {
+        if (apiKey.isBlank() || question.isBlank() || isDeliberatingMagi) return
+        enforceUserRoleLimits()
+        isDeliberatingMagi = true
+        viewModelScope.launch {
+            try {
+                val api = ApiClient.getService(baseUrl)
+                val check = api.checkMagiResources(
+                    apiKey,
+                    MagiCheckRequest(melchiorModel, balthasarModel, casperModel)
+                )
+                magiResourceCheck = check
+                if (!check.viable) {
+                    snackbarMessage = check.titulo_estado
+                    return@launch
+                }
+                val res = api.deliberateMagi(
+                    apiKey,
+                    MagiDeliberateRequest(
+                        question = question.trim(),
+                        melchior_model = melchiorModel,
+                        balthasar_model = balthasarModel,
+                        casper_model = casperModel,
+                        thinking_level = magiThinkingLevel,
+                        discussion_rounds = magiDiscussionRounds,
+                        reasoning_mode = magiReasoningMode,
+                        session_id = activeMagiSessionId
+                    )
+                )
+                magiResult = res
+                if (res.session_id.isNotBlank()) {
+                    activeMagiSessionId = res.session_id
+                    if (res.session_title.isNotBlank()) {
+                        activeMagiSessionTitle = res.session_title
+                    }
+                    if (res.turns.isNotEmpty()) {
+                        magiPreviousTurns = res.turns
+                    }
+                }
+                refreshIaCatalogAndChats()
+            } catch (e: Exception) {
+                snackbarMessage = "Fallo en deliberación MAGI: ${e.localizedMessage}"
+            } finally {
+                isDeliberatingMagi = false
+            }
+        }
     }
 
     // --- SISTEMA DE ACTUALIZACIONES DESDE GITHUB RELEASES ---
@@ -517,6 +911,7 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
                 val res = ApiClient.getService(cleanUrl).login(LoginRequest(username.trim(), password))
                 currentUser = res.username
                 allowedTabs = res.tabs
+                enforceUserRoleLimits()
 
                 val newKey = res.api_key ?: apiKey
                 apiKey = newKey
@@ -529,6 +924,7 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
                     .apply()
 
                 refreshStatus()
+                refreshIaCatalogAndChats()
                 onResult(true, "Sesión iniciada como ${res.username}")
             } catch (e: Exception) {
                 onResult(false, "Usuario o contraseña incorrectos")
@@ -543,6 +939,18 @@ class HomelabViewModel(application: Application) : AndroidViewModel(application)
         allowedTabs = emptyList()
         status = null
         errorMessage = null
+        selectedChatModel = ""
+        activeIaChat = null
+        iaChatsList = emptyList()
+        melchiorModel = ""
+        balthasarModel = ""
+        casperModel = ""
+        magiResult = null
+        magiResourceCheck = null
+        magiSessionsList = emptyList()
+        activeMagiSessionId = null
+        activeMagiSessionTitle = ""
+        magiPreviousTurns = emptyList()
         clearVncInstructions()
 
         prefs.edit()

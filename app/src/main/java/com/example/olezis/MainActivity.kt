@@ -14,7 +14,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -30,7 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 data class NavCategory(
     val id: String,
@@ -91,17 +93,19 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
+    // Estructura ordenada idéntica a los módulos [01]..[08] del cliente Desktop
     val allCategories = listOf(
         NavCategory("servidores", "[01]", "NODOS", listOf("monitor", "servicios", "consola", "vnc")),
-        NavCategory("chat", "[02]", "COMMS", listOf("chat")),
-        NavCategory("media", "[03]", "ARCHIVOS", listOf("kavita"))
+        NavCategory("ia_hub", "[02]", "IA.MAGI", listOf("monitor", "servicios", "ia")),
+        NavCategory("chat", "[03]", "COMMS", listOf("chat")),
+        NavCategory("media", "[04]", "ARCHIVOS", listOf("kavita", "videos"))
     )
 
     val serverSubTabs = listOf(
-        SubTabItem("monitor", "01.A", "TELEMETRÍA"),
-        SubTabItem("servicios", "01.B", "SERVICIOS"),
-        SubTabItem("consola", "01.C", "TERMINAL"),
-        SubTabItem("vnc", "01.D", "VISOR VNC")
+        SubTabItem("monitor", "01", "TELEMETRÍA"),
+        SubTabItem("servicios", "02", "SERVICIOS"),
+        SubTabItem("consola", "03", "TERMINAL"),
+        SubTabItem("vnc", "04", "VISOR VNC")
     )
 
     val visibleCategories = remember(vm.allowedTabs) {
@@ -116,6 +120,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
 
     var selectedCategoryId by remember { mutableStateOf(visibleCategories.first().id) }
     var selectedServerSubTabId by remember { mutableStateOf(visibleServerSubTabs.first().id) }
+    var selectedIaSubTab by remember { mutableStateOf("ia_chat") }
     var selectedMediaSubTab by remember { mutableStateOf("videos") }
 
     LaunchedEffect(visibleCategories) {
@@ -131,6 +136,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
 
     val activeScreenId = when (selectedCategoryId) {
         "servidores" -> selectedServerSubTabId
+        "ia_hub" -> selectedIaSubTab
         "chat" -> "chat"
         "media" -> if (selectedMediaSubTab == "videos") "videos" else "kavita"
         else -> "monitor"
@@ -151,6 +157,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
 
     LaunchedEffect(activeScreenId) {
         if (activeScreenId == "kavita") vm.refreshKavitaFiles()
+        if (activeScreenId == "ia_chat" || activeScreenId == "ia_magi") vm.refreshIaCatalogAndChats()
     }
 
     Scaffold(
@@ -182,8 +189,9 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                 ) {
                     val sectorTitle = when (selectedCategoryId) {
                         "servidores" -> "SECTOR // NODOS DE CÓMPUTO"
-                        "chat" -> "SECTOR // WORKSPACE COMMS"
-                        "media" -> if (selectedMediaSubTab == "videos") "SECTOR // ARCHBASE CINEMA" else "SECTOR // BIBLIOTECA KAVITA"
+                        "ia_hub" -> if (selectedIaSubTab == "ia_chat") "SECTOR [05] // MOTOR IA LOCAL" else "SECTOR [05.5] // NÚCLEO MAGI (3x)"
+                        "chat" -> "SECTOR [06] // CANAL ENCRIPTADO"
+                        "media" -> if (selectedMediaSubTab == "videos") "SECTOR [07] // ARCHBASE CINEMA" else "SECTOR [08] // BIBLIOTECA KAVITA"
                         else -> "SECTOR // CONTROL"
                     }
                     Text(
@@ -191,7 +199,10 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp,
-                        color = EvaColors.EvaAmber
+                        color = EvaColors.EvaAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
 
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -199,6 +210,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                             onClick = {
                                 vm.refreshStatus()
                                 if (activeScreenId == "kavita") vm.refreshKavitaFiles()
+                                if (activeScreenId == "ia_chat" || activeScreenId == "ia_magi") vm.refreshIaCatalogAndChats()
                             },
                             modifier = Modifier.size(30.dp)
                         ) {
@@ -219,7 +231,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                     }
                 }
 
-                // Sub-menú horizontal de Servidores estilo botones tácticos NERV
+                // Sub-menú horizontal de Servidores [01]..[04]
                 if (selectedCategoryId == "servidores" && visibleServerSubTabs.size > 1) {
                     Row(
                         modifier = Modifier
@@ -239,7 +251,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    text = sub.code,
+                                    text = "[${sub.code}]",
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp,
@@ -257,13 +269,45 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                     }
                 }
 
-                // Sub-menú horizontal de Media
+                // Sub-menú horizontal de IA.MAGI ([05] CHAT 1x / [05.5] SISTEMA MAGI 3x)
+                if (selectedCategoryId == "ia_hub") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "ia_chat" to "[05] // CHAT MODELOS (1x)",
+                            "ia_magi" to "[05.5] // SISTEMA MAGI (3x)"
+                        ).forEach { (id, label) ->
+                            val isSelected = selectedIaSubTab == id
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (isSelected) EvaColors.ActiveFill else EvaColors.CardBg)
+                                    .border(1.dp, if (isSelected) EvaColors.EvaAmber else EvaColors.GridBorder)
+                                    .clickable { selectedIaSubTab = id }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp,
+                                    color = if (isSelected) EvaColors.EvaAmber else EvaColors.TextMain
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Sub-menú horizontal de Media ([07] VIDEOS / [08] KAVITA)
                 if (selectedCategoryId == "media") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("videos" to "03.A // VIDEOS", "kavita" to "03.B // KAVITA").forEach { (id, label) ->
+                        listOf("videos" to "[07] // VIDEOS", "kavita" to "[08] // KAVITA").forEach { (id, label) ->
                             val isSelected = selectedMediaSubTab == id
                             Box(
                                 modifier = Modifier
@@ -318,8 +362,9 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                             text = cat.label,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            color = if (active) EvaColors.EvaAmber else EvaColors.TextMain
+                            fontSize = 10.5.sp,
+                            color = if (active) EvaColors.EvaAmber else EvaColors.TextMain,
+                            maxLines = 1
                         )
                     }
                 }
@@ -357,6 +402,8 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
                 "servicios" -> ServersTab(vm = vm, onRequestShutdownTorre = { showShutdownDialog = true })
                 "consola" -> ConsoleTab(vm = vm)
                 "vnc" -> DesktopsTab(vm = vm)
+                "ia_chat" -> IaSingleChatTab(vm = vm)
+                "ia_magi" -> IaMagiConsensusTab(vm = vm)
                 "videos" -> VideosTab(vm = vm)
                 "kavita" -> KavitaTab(vm = vm)
                 "chat" -> ChatTab(vm = vm)
@@ -533,7 +580,7 @@ fun HomelabScreen(vm: HomelabViewModel = viewModel()) {
 }
 
 // ==========================================
-// PESTAÑA 1: TELEMETRÍA MAGI-01
+// PESTAÑA 1: TELEMETRÍA MAGI-01 + DIAGNÓSTICO
 // ==========================================
 @Composable
 fun ArgusPerformanceTab(vm: HomelabViewModel) {
@@ -543,6 +590,26 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
     val torre = vm.status?.arch2
     val isTorre = selectedHost == 1
     val history = if (isTorre) vm.torreHistory else vm.baseHistory
+
+    // Alertas automáticas estilo panel de diagnóstico del Desktop
+    val alerts = remember(base, torre) {
+        buildList {
+            if (base != null && base.online) {
+                if (base.cpu_percent >= 85) add("CRÍTICO // ARCHBASE CPU AL ${base.cpu_percent}%")
+                val bRam = (base.ram_used_mb.toFloat() / base.ram_total_mb.coerceAtLeast(1)) * 100f
+                if (bRam >= 88f) add("ADVERTENCIA // ARCHBASE RAM AL ${bRam.toInt()}%")
+                base.partitions.filter { it.percent >= 90 }.forEach {
+                    add("DISCO LLENO // ARCHBASE ${it.mountpoint} (${it.percent}%)")
+                }
+            }
+            if (torre != null && torre.online) {
+                if (torre.cpu_percent >= 88) add("CRÍTICO // ARCH-2 CPU AL ${torre.cpu_percent}%")
+                val tRam = (torre.ram_used_mb.toFloat() / torre.ram_total_mb.coerceAtLeast(1)) * 100f
+                if (tRam >= 90f) add("ADVERTENCIA // ARCH-2 RAM AL ${tRam.toInt()}%")
+                if (torre.gpu_temp_c >= 82) add("TEMPERATURA GPU ALTA // ${torre.gpu_temp_c} °C")
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -576,6 +643,36 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 4.dp, bottom = 18.dp)
         ) {
+            if (alerts.isNotEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF280B0B))
+                            .border(1.dp, EvaColors.EvaRed)
+                            .magiBrackets(color = EvaColors.EvaOrange, bracketLength = 6.dp)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "⚠ DIAGNÓSTICO DE TELEMETRÍA (${alerts.size})",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = EvaColors.EvaRed
+                        )
+                        alerts.forEach { msg ->
+                            Text(
+                                text = "• $msg",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                color = EvaColors.TextMain
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
                 val pct = if (isTorre) torre?.cpu_percent ?: 0 else base?.cpu_percent ?: 0
                 val ghz = if (isTorre) torre?.cpu_ghz ?: 0.0 else base?.cpu_ghz ?: 0.0
@@ -603,7 +700,7 @@ fun ArgusPerformanceTab(vm: HomelabViewModel) {
                 ArgusChartSectionCard(
                     sysCode = "MEM.02",
                     title = "MEMORIA RAM",
-                    subtitle = if (isTorre) "16 GB DDR4 (ARCH-2)" else "7.2 GB DDR3 (ArchBase)",
+                    subtitle = if (isTorre) "16 GB DDR3 (ARCH-2)" else "7.2 GB DDR3 (ArchBase)",
                     bigValue = "$pct%",
                     points = history.ram,
                     accent = EvaColors.EvaViolet,
@@ -927,18 +1024,49 @@ fun ServersTab(vm: HomelabViewModel, onRequestShutdownTorre: () -> Unit) {
             MagiModule(
                 sysCode = "SRV.01",
                 title = "MELCHIOR // ARCHBASE",
-                subtitle = "NODO PUENTE Y ENRUTAMIENTO",
+                subtitle = "NODO PUENTE, KAVITA Y ENRUTAMIENTO",
                 bigVal = if (base?.online == true) "ONLINE" else "OFFLINE",
                 accent = if (base?.online == true) EvaColors.EvaGreen else EvaColors.EvaRed
             ) {
-                ServiceSwitchRow(
-                    title = "ESCRITORIO ARCHBASE (VNC :5901)",
-                    subtitle = "Entorno gráfico ligero XFCE",
-                    checked = base?.escritorio_activo == true,
-                    isLoading = vm.loadingService == "escritorio_base",
-                    enabled = base?.online == true && vm.loadingService == null,
-                    onCheckedChange = { vm.toggleService("escritorio_base", it) }
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ServiceSwitchRow(
+                        title = "ESCRITORIO ARCHBASE (VNC :5901)",
+                        subtitle = "Entorno gráfico ligero XFCE",
+                        checked = base?.escritorio_activo == true,
+                        isLoading = vm.loadingService == "escritorio_base",
+                        enabled = base?.online == true && vm.loadingService == null,
+                        onCheckedChange = { vm.toggleService("escritorio_base", it) }
+                    )
+
+                    HorizontalDivider(color = EvaColors.GridBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SERVIDOR KAVITA (:5000)",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EvaColors.TextMain
+                            )
+                            Text(
+                                text = "Contenedor Docker de lectura y manga",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = EvaColors.TextDim
+                            )
+                        }
+                        StatusBadge(
+                            online = base?.kavita_activo == true,
+                            textOn = "ACTIVO",
+                            textOff = "DETENIDO"
+                        )
+                    }
+                }
             }
         }
 
@@ -1855,6 +1983,1511 @@ fun MagiLoginScreen(vm: HomelabViewModel) {
                     .fillMaxWidth()
                     .height(46.dp)
             )
+        }
+    }
+}
+
+// ==========================================
+// SUB-PESTAÑA [05]: CHAT IA (1x) + MODOS + VRAM
+// ==========================================
+@Composable
+fun IaSingleChatTab(vm: HomelabViewModel) {
+    val modelsData = vm.iaModelsData
+    val currentModelObj = modelsData.modelos.find { it.nombre == vm.selectedChatModel }
+    var showModelPicker by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var promptText by remember { mutableStateOf("") }
+    var modelSearch by remember { mutableStateOf("") }
+    val chatListState = rememberLazyListState()
+
+    val iaActive = vm.status?.arch2?.ia_activa == true
+    val torreOnline = vm.status?.arch2?.online == true
+    val messages = vm.activeIaChat?.messages.orEmpty()
+
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            chatListState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    val reasoningModes = remember(vm.isAdminUser) {
+        listOf(
+            Triple("rapido", "⚡ RÁPIDO", EvaColors.EvaGreen),
+            Triple("razonar", "◈ RAZONAR", EvaColors.EvaCyan),
+            Triple("profundo", "⏳ PROFUNDO", EvaColors.EvaAmber)
+        ).filter { vm.isAdminUser || it.first != "profundo" }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(EvaColors.CardBg)
+                .border(1.dp, EvaColors.EvaCyan)
+                .magiBrackets(color = EvaColors.EvaAmber, bracketLength = 7.dp)
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(EvaColors.InputBg)
+                        .border(1.dp, EvaColors.EvaAmber)
+                        .clickable { showModelPicker = true }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = vm.selectedChatModel.ifBlank { "SELECCIONAR MODELO..." },
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = EvaColors.EvaAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (currentModelObj != null) {
+                            Text(
+                                text = "${currentModelObj.params} • ${currentModelObj.size_gb} GB • ${currentModelObj.etiqueta}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp,
+                                color = if (currentModelObj.factible) EvaColors.EvaGreen else EvaColors.EvaRed,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Text("▼", fontFamily = FontFamily.Monospace, color = EvaColors.EvaAmber, fontSize = 12.sp)
+                }
+
+                MagiTacticalButton(
+                    text = "HIST (${vm.iaChatsList.size})",
+                    accent = EvaColors.EvaCyan,
+                    onClick = { showHistorySheet = true }
+                )
+                MagiTacticalButton(
+                    text = "+ NUEVO",
+                    accent = EvaColors.EvaGreen,
+                    onClick = { vm.startNewIaChat() }
+                )
+            }
+
+            // Selector de Modo de Respuesta (idéntico al cliente desktop)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                reasoningModes.forEach { (modeId, modeLabel, modeAccent) ->
+                    val active = vm.chatReasoningMode == modeId
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(if (active) EvaColors.ActiveFill else EvaColors.InputBg)
+                            .border(1.dp, if (active) modeAccent else EvaColors.GridBorder)
+                            .clickable { vm.setChatReasoningMode(modeId) }
+                            .padding(vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = modeLabel,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = if (active) modeAccent else EvaColors.TextDim
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "ARCH-2: ${modelsData.ram_libre_gb} GB RAM + 4.0 GB VRAM • MC: ${if (modelsData.mc_activo) "ON (-8GB)" else "OFF"}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.5.sp,
+                    color = EvaColors.TextDim,
+                    modifier = Modifier.weight(1f)
+                )
+                if (currentModelObj != null && !currentModelObj.activo_en_vram && currentModelObj.factible && iaActive) {
+                    MagiTacticalButton(
+                        text = if (vm.isPreloadingModel) "CARGANDO..." else "⚡ PRECARGAR",
+                        accent = EvaColors.EvaOrange,
+                        enabled = !vm.isPreloadingModel,
+                        onClick = { vm.preloadModelInVram(currentModelObj.nombre) }
+                    )
+                } else if (currentModelObj?.activo_en_vram == true) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "● VRAM (${currentModelObj.gpu_percent_real}%)",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp,
+                            color = EvaColors.EvaGreen
+                        )
+                        MagiTacticalButton(
+                            text = "■ LIBERAR",
+                            accent = EvaColors.EvaRed,
+                            enabled = !vm.isPreloadingModel,
+                            onClick = { vm.unloadModelFromVram(currentModelObj.nombre) }
+                        )
+                    }
+                }
+            }
+
+            if (!torreOnline || !iaActive) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF2B1208))
+                        .border(1.dp, EvaColors.EvaOrange)
+                        .padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (!torreOnline) "ARCH-2 APAGADA" else "MOTOR OLLAMA APAGADO",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = EvaColors.EvaOrange
+                    )
+                    if (torreOnline && !iaActive) {
+                        MagiTacticalButton(
+                            text = "▶ ENCENDER IA",
+                            filled = true,
+                            accent = EvaColors.EvaGreen,
+                            onClick = { vm.toggleService("ia", true) }
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Color(0xFF050608))
+                .border(1.dp, EvaColors.GridBorder)
+                .padding(8.dp)
+        ) {
+            if (messages.isEmpty()) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "NÚCLEO DE INFERENCIA LOCAL LISTO",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = EvaColors.EvaAmber
+                    )
+                    Text(
+                        text = "Modelo activo: ${vm.selectedChatModel.ifBlank { "Ninguno" }}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = EvaColors.TextDim
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = chatListState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(messages) { msg ->
+                        val isUser = msg.role == "user"
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isUser) EvaColors.OutBubble else EvaColors.InBubble)
+                                .border(1.dp, if (isUser) EvaColors.EvaAmber else EvaColors.EvaCyan)
+                                .padding(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isUser) "OPERADOR // ${vm.currentUser.uppercase()}" else "IA // ${msg.model.uppercase()}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = if (isUser) EvaColors.EvaAmber else EvaColors.EvaCyan
+                                )
+                                Text(
+                                    text = msg.timestamp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    color = EvaColors.TextDim
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            SelectionContainer {
+                                Text(
+                                    text = msg.content,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    color = EvaColors.TextMain
+                                )
+                            }
+                            if (msg.metrics.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "TELEMETRÍA: ${msg.metrics}",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    color = EvaColors.EvaGreen
+                                )
+                            }
+                        }
+                    }
+
+                    if (vm.isSendingIaChat) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(EvaColors.InBubble)
+                                    .border(1.dp, EvaColors.EvaAmber)
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = EvaColors.EvaAmber
+                                )
+                                Text(
+                                    text = "PROCESANDO INFERENCIA EN ${vm.selectedChatModel.uppercase()}...",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.5.sp,
+                                    color = EvaColors.EvaAmber
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedTextField(
+                value = promptText,
+                onValueChange = { promptText = it },
+                placeholder = { Text("CONSULTAR A ${vm.selectedChatModel.uppercase()}...", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+                maxLines = 3,
+                shape = RoundedCornerShape(2.dp),
+                colors = magiTextFieldColors(),
+                modifier = Modifier.weight(1f)
+            )
+            MagiTacticalButton(
+                text = if (vm.isSendingIaChat) "..." else "▶",
+                filled = true,
+                enabled = !vm.isSendingIaChat && promptText.isNotBlank() && iaActive,
+                onClick = {
+                    val toSend = promptText
+                    promptText = ""
+                    vm.sendIaPrompt(toSend)
+                },
+                modifier = Modifier.height(54.dp)
+            )
+        }
+    }
+
+    if (showModelPicker) {
+        val filteredModels = modelsData.modelos.filter {
+            modelSearch.isBlank() || it.nombre.contains(modelSearch, ignoreCase = true)
+        }
+        AlertDialog(
+            containerColor = EvaColors.CardBg,
+            onDismissRequest = { showModelPicker = false },
+            title = {
+                Text("CATÁLOGO DE MODELOS // ARCH-2", fontFamily = FontFamily.Monospace, color = EvaColors.EvaAmber, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = modelSearch,
+                        onValueChange = { modelSearch = it },
+                        placeholder = { Text("Buscar un modelo...", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(2.dp),
+                        colors = magiTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 340.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredModels) { m ->
+                            val isSel = m.nombre == vm.selectedChatModel
+                            val statusCol = when (m.estado) {
+                                "optimo" -> EvaColors.EvaGreen
+                                "factible" -> EvaColors.EvaCyan
+                                else -> EvaColors.EvaRed
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (isSel) EvaColors.ActiveFill else EvaColors.PanelBg)
+                                    .border(1.dp, if (isSel) EvaColors.EvaAmber else EvaColors.GridBorder)
+                                    .clickable {
+                                        vm.selectChatModel(m.nombre)
+                                        showModelPicker = false
+                                    }
+                                    .padding(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = m.nombre,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = EvaColors.TextMain,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "${m.params} (${m.size_gb} GB)",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = EvaColors.EvaAmber
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = m.etiqueta,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    color = statusCol
+                                )
+                                Text(
+                                    text = m.detalle,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    color = EvaColors.TextDim
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                MagiTacticalButton(text = "CERRAR", onClick = { showModelPicker = false })
+            }
+        )
+    }
+
+    if (showHistorySheet) {
+        AlertDialog(
+            containerColor = EvaColors.CardBg,
+            onDismissRequest = { showHistorySheet = false },
+            title = {
+                Text("HISTORIAL DE SESIONES IA", fontFamily = FontFamily.Monospace, color = EvaColors.EvaCyan, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                if (vm.iaChatsList.isEmpty()) {
+                    Text("No hay chats guardados todavía.", fontFamily = FontFamily.Monospace, color = EvaColors.TextDim)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(vm.iaChatsList) { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(EvaColors.PanelBg)
+                                    .border(1.dp, EvaColors.GridBorder)
+                                    .clickable {
+                                        vm.openIaChat(item.id)
+                                        showHistorySheet = false
+                                    }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        color = EvaColors.TextMain,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.model} • ${item.message_count} msgs • ${item.updated_at}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.5.sp,
+                                        color = EvaColors.TextDim
+                                    )
+                                }
+                                IconButton(onClick = { vm.deleteIaChat(item.id) }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Borrar", tint = EvaColors.EvaRed, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                MagiTacticalButton(text = "LISTO", filled = true, onClick = { showHistorySheet = false })
+            }
+        )
+    }
+}
+
+// ==========================================
+// SUB-PESTAÑA [05.5]: SISTEMA MAGI (CONSENSO 3x IA + SESIONES)
+// ==========================================
+@Composable
+fun IaMagiConsensusTab(vm: HomelabViewModel) {
+    val models = vm.iaModelsData.modelos
+    var questionInput by remember { mutableStateOf("") }
+    var pickingForNode by remember { mutableStateOf<String?>(null) }
+    var showEffortRoundsDialog by remember { mutableStateOf(false) }
+    var showMagiSessionsDialog by remember { mutableStateOf(false) }
+    var showPreviousTurns by remember { mutableStateOf(false) }
+
+    val check = vm.magiResourceCheck
+    val result = vm.magiResult
+    val activeRounds = vm.magiDiscussionRounds
+
+    // Fase animada durante deliberación (igual que en Desktop)
+    var phaseTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(vm.isDeliberatingMagi) {
+        if (vm.isDeliberatingMagi) {
+            while (true) {
+                delay(1800L)
+                phaseTick = (phaseTick + 1) % 4
+            }
+        } else {
+            phaseTick = 0
+        }
+    }
+
+    // Estimación de tiempo en vivo según nivel, rondas y modo
+    val estimatedMinutes = remember(vm.magiThinkingLevel, vm.magiDiscussionRounds, vm.magiReasoningMode, check) {
+        val levelMult = when (vm.magiThinkingLevel) {
+            "bajo" -> 1.0
+            "normal" -> 2.4
+            "alto" -> 5.0
+            "ultra" -> 8.5
+            else -> 1.5
+        }
+        val modeMult = when (vm.magiReasoningMode) {
+            "rapido" -> 0.55
+            "profundo" -> 2.1
+            else -> 1.0
+        }
+        val swapPenalty = if (check?.mismo_modelo == false) 1.45 else 1.0
+        val totalCalls = 4 + (vm.magiDiscussionRounds * 3)
+        val estSec = totalCalls * 6.5 * levelMult * modeMult * swapPenalty
+        (estSec / 60.0).coerceAtLeast(0.2)
+    }
+
+    val magiModes = remember(vm.isAdminUser) {
+        listOf(
+            Triple("rapido", "⚡ RÁPIDO", EvaColors.EvaGreen),
+            Triple("razonar", "◈ RAZONAR", EvaColors.EvaCyan),
+            Triple("profundo", "⏳ TOMARSE SU TIEMPO", EvaColors.EvaAmber)
+        ).filter { vm.isAdminUser || it.first != "profundo" }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 18.dp)
+    ) {
+        // Barra de Memoria de Sesión MAGI (idéntica a src/magi_history.rs)
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0D121A))
+                    .border(1.dp, EvaColors.EvaCyan)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "MEMORIA DE SESIÓN MAGI",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = EvaColors.EvaCyan
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MagiTacticalButton(
+                            text = "+ NUEVA",
+                            accent = EvaColors.EvaGreen,
+                            onClick = { vm.startNewMagiSession() }
+                        )
+                        MagiTacticalButton(
+                            text = "SESIONES (${vm.magiSessionsList.size})",
+                            accent = EvaColors.EvaCyan,
+                            onClick = {
+                                vm.refreshMagiSessions()
+                                showMagiSessionsDialog = true
+                            }
+                        )
+                        if (vm.activeMagiSessionId != null) {
+                            IconButton(
+                                onClick = { vm.deleteMagiSession(vm.activeMagiSessionId!!) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Eliminar sesión", tint = EvaColors.EvaRed, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                val sessionLabel = if (vm.activeMagiSessionId != null) {
+                    "[${vm.activeMagiSessionId}] ${vm.activeMagiSessionTitle.ifBlank { "Sesión activa" }} (${vm.magiPreviousTurns.size} turnos)"
+                } else {
+                    "Nueva conversación MAGI (se guardará automáticamente al deliberar)"
+                }
+                Text(
+                    text = sessionLabel,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = if (vm.activeMagiSessionId != null) EvaColors.EvaAmber else EvaColors.TextDim,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                // Contexto previo desplegable si hay más de 1 turno en la sesión
+                if (vm.magiPreviousTurns.size > 1) {
+                    val prevCount = vm.magiPreviousTurns.size - 1
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(EvaColors.InputBg)
+                            .border(1.dp, EvaColors.EvaAmber)
+                            .clickable { showPreviousTurns = !showPreviousTurns }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "📜 CONTEXTO PREVIO ($prevCount turnos en memoria)",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = EvaColors.EvaAmber
+                        )
+                        Text(
+                            text = if (showPreviousTurns) "▲" else "▼",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = EvaColors.EvaAmber
+                        )
+                    }
+
+                    if (showPreviousTurns) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            vm.magiPreviousTurns.dropLast(1).forEach { turn ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(EvaColors.CardBg)
+                                        .border(1.dp, EvaColors.GridBorder)
+                                        .padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = "TURNO #${turn.turn_number} [${turn.timestamp}] • ${turn.thinking_level.uppercase()}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.5.sp,
+                                        color = EvaColors.EvaCyan
+                                    )
+                                    Text(
+                                        text = "Consulta: ${turn.question}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.5.sp,
+                                        color = EvaColors.TextMain
+                                    )
+                                    Text(
+                                        text = "Votos: M1[${turn.melchior.vote}] B2[${turn.balthasar.vote}] C3[${turn.casper.vote}]",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.5.sp,
+                                        color = EvaColors.TextDim
+                                    )
+                                    Text(
+                                        text = "Veredicto: ${turn.resolution}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.5.sp,
+                                        color = EvaColors.EvaGreen
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Cabecera estilo pantalla MAGI de Evangelion (質問 / 解決)
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF040507))
+                    .border(1.5.dp, EvaColors.EvaAmber)
+                    .magiBrackets(color = EvaColors.EvaOrange, bracketLength = 9.dp)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "質問 // CONSENSO MAGI",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = EvaColors.EvaOrange
+                    )
+                    Box(
+                        modifier = Modifier
+                            .border(1.dp, EvaColors.EvaCyan)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "CODE:473 • PRIORITY:AAA",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            color = EvaColors.EvaCyan
+                        )
+                    }
+                    Text(
+                        text = "解決",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = EvaColors.EvaOrange
+                    )
+                }
+
+                // Diagrama visual de los 3 superordenadores
+                MagiTriadDiagram(
+                    balthasarModel = vm.balthasarModel,
+                    casperModel = vm.casperModel,
+                    melchiorModel = vm.melchiorModel,
+                    isDeliberating = vm.isDeliberatingMagi
+                )
+
+                // Pipeline dinámico inferior ([01] AUDITORÍA -> RONDA 1 -> DISCUSIÓN 1..N -> VEREDICTO)
+                MagiDynamicPipelineBar(
+                    rounds = activeRounds,
+                    isDeliberating = vm.isDeliberatingMagi,
+                    hasResult = result != null
+                )
+
+                // Selectores individuales
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MagiNodeSelectorChip(
+                        title = "BALTHASAR • 2",
+                        subtitle = "ESTRATEGIA",
+                        model = vm.balthasarModel,
+                        modifier = Modifier.weight(1f),
+                        onClick = { pickingForNode = "balthasar" }
+                    )
+                    MagiNodeSelectorChip(
+                        title = "CASPER • 3",
+                        subtitle = "CREATIVO",
+                        model = vm.casperModel,
+                        modifier = Modifier.weight(1f),
+                        onClick = { pickingForNode = "casper" }
+                    )
+                    MagiNodeSelectorChip(
+                        title = "MELCHIOR • 1",
+                        subtitle = "CIENTÍFICO",
+                        model = vm.melchiorModel,
+                        modifier = Modifier.weight(1f),
+                        onClick = { pickingForNode = "melchior" }
+                    )
+                }
+
+                MagiTacticalButton(
+                    text = "≡ ASIGNAR MISMO MODELO A LOS 3 NÚCLEOS (${vm.melchiorModel.ifBlank { "ELEGIR" }})",
+                    accent = EvaColors.EvaCyan,
+                    onClick = { pickingForNode = "all" },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        // Panel de Verificación Previa de Recursos Hardware
+        item {
+            val isViable = check?.viable == true
+            val accent = if (isViable) EvaColors.EvaGreen else EvaColors.EvaRed
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isViable) Color(0xFF0A1D12) else Color(0xFF260B0B))
+                    .border(1.dp, accent)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = check?.titulo_estado ?: "VERIFICANDO CAPACIDAD 3x IA...",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = accent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MagiTacticalButton(
+                        text = if (vm.isCheckingMagi) "..." else "↻ VERIFICAR",
+                        accent = accent,
+                        onClick = { vm.verifyMagiFeasibility() }
+                    )
+                }
+                Text(
+                    text = check?.detalle_recursos ?: "Analizando RAM y VRAM libre en ARCH-2...",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = EvaColors.TextMain
+                )
+            }
+        }
+
+        // Selector de Nivel de Esfuerzo + Rondas + Modo de Respuesta + Estimador de Tiempo
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(EvaColors.CardBg)
+                    .border(1.dp, EvaColors.GridBorder)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Botón desplegable NIVEL DE ESFUERZO + RONDAS
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(EvaColors.InputBg)
+                        .border(1.dp, EvaColors.EvaAmber)
+                        .clickable { showEffortRoundsDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "NIVEL DE ESFUERZO Y RONDAS",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            color = EvaColors.TextDim
+                        )
+                        val levelLabel = when (vm.magiThinkingLevel) {
+                            "normal" -> "NORMAL (5x • 32K TOKENS)"
+                            "alto" -> "ALTO (10x • 320K TOKENS)"
+                            "ultra" -> "ULTRA (∞ SIN LÍMITE)"
+                            else -> "BAJO (1x • 6.4K TOKENS)"
+                        }
+                        Text(
+                            text = "$levelLabel • $activeRounds ${if (activeRounds == 1) "RONDA" else "RONDAS"}",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            color = EvaColors.EvaAmber
+                        )
+                    }
+                    Text("▼", fontFamily = FontFamily.Monospace, color = EvaColors.EvaAmber, fontSize = 12.sp)
+                }
+
+                // Selector de MODO DE RESPUESTA (RÁPIDO / RAZONAR / TOMARSE SU TIEMPO)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "MODO DE RESPUESTA:",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.5.sp,
+                            color = EvaColors.TextDim
+                        )
+                        Text(
+                            text = "ESTIMACIÓN: ~${((estimatedMinutes * 10).roundToInt() / 10.0)} MIN",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp,
+                            color = EvaColors.EvaCyan
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        magiModes.forEach { (modeId, modeTitle, modeColor) ->
+                            val isSelected = vm.magiReasoningMode == modeId
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (isSelected) EvaColors.ActiveFill else EvaColors.InputBg)
+                                    .border(1.dp, if (isSelected) modeColor else EvaColors.GridBorder)
+                                    .clickable { vm.setMagiReasoningMode(modeId) }
+                                    .padding(vertical = 7.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = modeTitle,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp,
+                                    color = if (isSelected) modeColor else EvaColors.TextDim,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = questionInput,
+                    onValueChange = { questionInput = it },
+                    label = { Text("QUESTION // TEMA A DELIBERAR POR LAS 3 IAS", fontFamily = FontFamily.Monospace, fontSize = 10.sp) },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(2.dp),
+                    colors = magiTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val phaseNames = listOf(
+                    "AUDITORÍA HARDWARE",
+                    "POSTURAS INICIALES (3x)",
+                    "DEBATE CRUZADO ($activeRounds R)",
+                    "SÍNTESIS MAGI-01"
+                )
+                MagiTacticalButton(
+                    text = when {
+                        vm.isDeliberatingMagi -> "FASE ${phaseTick + 1}/4: ${phaseNames[phaseTick]}..."
+                        check?.viable != true -> "■ BLOQUEADO POR RECURSOS INSUFICIENTES"
+                        else -> "▶ INICIAR DELIBERACIÓN MAGI ($activeRounds ${if (activeRounds == 1) "RONDA" else "RONDAS"})"
+                    },
+                    filled = true,
+                    accent = if (check?.viable == true) EvaColors.EvaAmber else EvaColors.EvaRed,
+                    enabled = check?.viable == true && !vm.isDeliberatingMagi && questionInput.isNotBlank(),
+                    onClick = { vm.executeMagiDeliberation(questionInput) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                )
+            }
+        }
+
+        // Resultados del debate y Resolución MAGI
+        if (result != null) {
+            item {
+                MagiModule(
+                    sysCode = "解決 // MAGI",
+                    title = "RESOLUCIÓN UNIFICADA DEL SISTEMA",
+                    subtitle = "SÍNTESIS TRAS ${result.discussion_rounds} RONDA(S) • NIVEL ${result.thinking_level.uppercase()}",
+                    bigVal = "CONSENSUS",
+                    accent = EvaColors.EvaAmber
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = result.resolution,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            color = EvaColors.TextMain
+                        )
+                    }
+                }
+            }
+
+            listOf(result.melchior, result.balthasar, result.casper).forEach { op ->
+                item {
+                    val voteColor = if (op.vote == "APROBADO") EvaColors.EvaGreen else EvaColors.EvaOrange
+                    MagiModule(
+                        sysCode = op.node,
+                        title = "${op.aspect} (${op.model})",
+                        subtitle = "VELOCIDAD: ${op.metrics}",
+                        bigVal = op.vote,
+                        accent = voteColor
+                    ) {
+                        Text(
+                            text = "POSTURA INICIAL:",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = EvaColors.EvaCyan
+                        )
+                        SelectionContainer {
+                            Text(
+                                text = op.initial_stance,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                color = EvaColors.TextMain
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "RÉPLICA FINAL EN DEBATE:",
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = EvaColors.EvaAmber
+                        )
+                        SelectionContainer {
+                            Text(
+                                text = op.rebuttal,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.5.sp,
+                                color = EvaColors.TextMain
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Bitácora detallada de cada ronda intermedia (1..N)
+            if (result.rounds_log.isNotEmpty()) {
+                item {
+                    MagiModule(
+                        sysCode = "LOG // DEBATE",
+                        title = "BITÁCORA POR RONDAS (${result.rounds_log.size})",
+                        subtitle = "INTERVENCIONES CRUZADAS DE LOS 3 NÚCLEOS",
+                        bigVal = "${result.rounds_log.size}R",
+                        accent = EvaColors.EvaCyan
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            result.rounds_log.forEachIndexed { idx, rLog ->
+                                if (idx > 0) {
+                                    HorizontalDivider(color = EvaColors.GridBorder)
+                                }
+                                Text(
+                                    text = "=== RONDA DE DISCUSIÓN ${rLog.round}/${result.discussion_rounds} ===",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp,
+                                    color = EvaColors.EvaOrange
+                                )
+                                SelectionContainer {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "[MELCHIOR-1]: ${rLog.melchior}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            color = EvaColors.TextMain
+                                        )
+                                        Text(
+                                            text = "[BALTHASAR-2]: ${rLog.balthasar}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            color = EvaColors.TextMain
+                                        )
+                                        Text(
+                                            text = "[CASPER-3]: ${rLog.casper}",
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            color = EvaColors.TextMain
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Submenú desplegable anidado: Nivel de Esfuerzo -> Rondas (filtrado por rol de usuario)
+    if (showEffortRoundsDialog) {
+        var expandedLevel by remember { mutableStateOf(vm.magiThinkingLevel) }
+        val allLevels = listOf(
+            Triple("bajo", "BAJO (1x)", "Capacidad base: 6,400 tokens por intervención"),
+            Triple("normal", "NORMAL (5x)", "Profundidad equilibrada: 32,000 tokens"),
+            Triple("alto", "ALTO (10x)", "Análisis exhaustivo: 320,000 tokens"),
+            Triple("ultra", "ULTRA (∞)", "Sin límite de tokens ni extensión")
+        )
+        val visibleLevels = allLevels.filter { vm.isAdminUser || it.first == "bajo" || it.first == "normal" }
+        val allRoundOptions = listOf(1, 2, 5, 8, 10)
+
+        AlertDialog(
+            containerColor = EvaColors.CardBg,
+            onDismissRequest = { showEffortRoundsDialog = false },
+            title = {
+                Text(
+                    text = "ESFUERZO Y RONDAS MAGI",
+                    fontFamily = FontFamily.Monospace,
+                    color = EvaColors.EvaAmber,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Selecciona un nivel de esfuerzo y elige cuántas rondas de discusión ejecutará el sistema:",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = EvaColors.TextDim
+                    )
+
+                    visibleLevels.forEach { (lvlId, lvlTitle, lvlDesc) ->
+                        val isExpanded = expandedLevel == lvlId
+                        val isCurrentLevel = vm.magiThinkingLevel == lvlId
+                        val maxR = if (vm.isAdminUser) 10 else if (lvlId == "bajo") 5 else 2
+                        val roundOptions = allRoundOptions.filter { it <= maxR }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isCurrentLevel) EvaColors.ActiveFill else EvaColors.PanelBg)
+                                .border(1.dp, if (isCurrentLevel) EvaColors.EvaAmber else EvaColors.GridBorder)
+                                .clickable { expandedLevel = lvlId }
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = lvlTitle,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = if (isCurrentLevel) EvaColors.EvaAmber else EvaColors.TextMain
+                                )
+                                Text(
+                                    text = if (isExpanded) "▲ RONDAS (MÁX $maxR)" else "▼ VER RONDAS",
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 9.5.sp,
+                                    color = EvaColors.EvaCyan
+                                )
+                            }
+                            Text(
+                                text = lvlDesc,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.5.sp,
+                                color = EvaColors.TextDim
+                            )
+
+                            if (isExpanded) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    roundOptions.forEach { rCount ->
+                                        val selectedCombo = isCurrentLevel && vm.magiDiscussionRounds == rCount
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .background(if (selectedCombo) EvaColors.EvaAmber else EvaColors.InputBg)
+                                                .border(1.dp, if (selectedCombo) EvaColors.EvaOrange else EvaColors.EvaCyan)
+                                                .clickable {
+                                                    vm.setMagiEffortAndRounds(lvlId, rCount)
+                                                    showEffortRoundsDialog = false
+                                                }
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "${rCount}R",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = if (selectedCombo) EvaColors.VoidBg else EvaColors.EvaCyan
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                MagiTacticalButton(text = "CERRAR", onClick = { showEffortRoundsDialog = false })
+            }
+        )
+    }
+
+    // Diálogo de Sesiones Guardadas de MAGI
+    if (showMagiSessionsDialog) {
+        AlertDialog(
+            containerColor = EvaColors.CardBg,
+            onDismissRequest = { showMagiSessionsDialog = false },
+            title = {
+                Text(
+                    text = "SESIONES GUARDADAS MAGI (3x)",
+                    fontFamily = FontFamily.Monospace,
+                    color = EvaColors.EvaCyan,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                if (vm.magiSessionsList.isEmpty()) {
+                    Text(
+                        text = "No hay deliberaciones guardadas todavía.",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = EvaColors.TextDim
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(vm.magiSessionsList) { sess ->
+                            val isSel = vm.activeMagiSessionId == sess.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (isSel) EvaColors.ActiveFill else EvaColors.PanelBg)
+                                    .border(1.dp, if (isSel) EvaColors.EvaAmber else EvaColors.GridBorder)
+                                    .clickable {
+                                        vm.openMagiSession(sess.id)
+                                        showMagiSessionsDialog = false
+                                    }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "[${sess.id}] ${sess.title}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        color = EvaColors.TextMain,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${sess.turn_count} turnos • ${sess.updated_at}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.5.sp,
+                                        color = EvaColors.TextDim
+                                    )
+                                }
+                                IconButton(onClick = { vm.deleteMagiSession(sess.id) }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Eliminar", tint = EvaColors.EvaRed, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                MagiTacticalButton(text = "CERRAR", filled = true, onClick = { showMagiSessionsDialog = false })
+            }
+        )
+    }
+
+    // Selector de modelo para un nodo MAGI o para los 3 a la vez
+    if (pickingForNode != null) {
+        AlertDialog(
+            containerColor = EvaColors.CardBg,
+            onDismissRequest = { pickingForNode = null },
+            title = {
+                val targetName = when (pickingForNode) {
+                    "melchior" -> "MELCHIOR • 1"
+                    "balthasar" -> "BALTHASAR • 2"
+                    "casper" -> "CASPER • 3"
+                    else -> "LOS 3 NÚCLEOS MAGI"
+                }
+                Text("ASIGNAR MODELO A $targetName", fontFamily = FontFamily.Monospace, color = EvaColors.EvaAmber, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(models) { m ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(EvaColors.PanelBg)
+                                .border(1.dp, if (m.factible) EvaColors.EvaCyan else EvaColors.EvaRed)
+                                .clickable {
+                                    vm.setMagiNodeModel(pickingForNode!!, m.nombre)
+                                    pickingForNode = null
+                                }
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = "${m.nombre} (${m.size_gb} GB)",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = EvaColors.TextMain
+                            )
+                            Text(
+                                text = m.etiqueta,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                color = if (m.factible) EvaColors.EvaGreen else EvaColors.EvaRed
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                MagiTacticalButton(text = "CANCELAR", onClick = { pickingForNode = null })
+            }
+        )
+    }
+}
+
+@Composable
+fun MagiDynamicPipelineBar(
+    rounds: Int,
+    isDeliberating: Boolean,
+    hasResult: Boolean
+) {
+    val stages = buildList {
+        add("[01] AUDITORÍA VRAM/RAM")
+        add("[02] RONDA 1: POSTURAS")
+        for (i in 1..rounds) {
+            val stepNum = (i + 2).toString().padStart(2, '0')
+            add("[$stepNum] DISCUSIÓN $i/$rounds")
+        }
+        add("[FINAL] VEREDICTO MAGI-01")
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "PIPELINE DE EJECUCIÓN (${stages.size} FASES):",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp,
+            color = EvaColors.TextDim
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            stages.forEachIndexed { idx, label ->
+                val isFinal = idx == stages.lastIndex
+                val borderCol = when {
+                    isDeliberating -> EvaColors.EvaAmber
+                    hasResult && isFinal -> EvaColors.EvaGreen
+                    isFinal -> EvaColors.EvaOrange
+                    else -> EvaColors.EvaCyan
+                }
+                val bgCol = when {
+                    hasResult && isFinal -> Color(0xFF0A1D12)
+                    isDeliberating -> EvaColors.ActiveFill
+                    else -> EvaColors.PanelBg
+                }
+                Box(
+                    modifier = Modifier
+                        .background(bgCol)
+                        .border(1.dp, borderCol)
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        color = borderCol
+                    )
+                }
+                if (!isFinal) {
+                    Text(
+                        text = "→",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = EvaColors.EvaOrange
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MagiNodeSelectorChip(
+    title: String,
+    subtitle: String,
+    model: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .background(EvaColors.CardBg)
+            .border(1.dp, EvaColors.EvaAmber)
+            .clickable { onClick() }
+            .padding(6.dp)
+    ) {
+        Text(title, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp, color = EvaColors.EvaAmber)
+        Text(subtitle, fontFamily = FontFamily.Monospace, fontSize = 8.5.sp, color = EvaColors.TextDim)
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = model.ifBlank { "ELEGIR" },
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            color = EvaColors.EvaCyan,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun MagiTriadDiagram(
+    balthasarModel: String,
+    casperModel: String,
+    melchiorModel: String,
+    isDeliberating: Boolean
+) {
+    val fillCyan = Color(0xFF2EA8D8)
+    val fillAmber = EvaColors.EvaAmber
+    val borderOrange = EvaColors.EvaOrange
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(175.dp)
+            .background(Color(0xFF040507))
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val stroke = Stroke(width = 2.dp.toPx())
+
+            drawLine(borderOrange, Offset(w * 0.35f, h * 0.55f), Offset(w * 0.42f, h * 0.44f), strokeWidth = 3.dp.toPx())
+            drawLine(borderOrange, Offset(w * 0.65f, h * 0.55f), Offset(w * 0.58f, h * 0.44f), strokeWidth = 3.dp.toPx())
+            drawLine(borderOrange, Offset(w * 0.40f, h * 0.72f), Offset(w * 0.60f, h * 0.72f), strokeWidth = 3.dp.toPx())
+
+            val bPath = Path().apply {
+                moveTo(w * 0.35f, h * 0.04f)
+                lineTo(w * 0.65f, h * 0.04f)
+                lineTo(w * 0.65f, h * 0.44f)
+                lineTo(w * 0.58f, h * 0.53f)
+                lineTo(w * 0.42f, h * 0.53f)
+                lineTo(w * 0.35f, h * 0.44f)
+                close()
+            }
+            val bCol = if (isDeliberating) fillAmber else fillCyan
+            drawPath(bPath, bCol)
+            drawPath(bPath, borderOrange, style = stroke)
+
+            val cPath = Path().apply {
+                moveTo(w * 0.04f, h * 0.46f)
+                lineTo(w * 0.28f, h * 0.46f)
+                lineTo(w * 0.40f, h * 0.60f)
+                lineTo(w * 0.40f, h * 0.96f)
+                lineTo(w * 0.04f, h * 0.96f)
+                close()
+            }
+            drawPath(cPath, bCol)
+            drawPath(cPath, borderOrange, style = stroke)
+
+            val mPath = Path().apply {
+                moveTo(w * 0.72f, h * 0.46f)
+                lineTo(w * 0.96f, h * 0.46f)
+                lineTo(w * 0.96f, h * 0.96f)
+                lineTo(w * 0.60f, h * 0.96f)
+                lineTo(w * 0.60f, h * 0.60f)
+                close()
+            }
+            drawPath(mPath, bCol)
+            drawPath(mPath, borderOrange, style = stroke)
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("BALTHASAR • 2", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = EvaColors.VoidBg)
+            Text(balthasarModel.take(16), fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = EvaColors.VoidBg)
+        }
+
+        Text(
+            text = "MAGI",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = EvaColors.EvaOrange,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(top = 24.dp)
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 18.dp, bottom = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("CASPER • 3", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = EvaColors.VoidBg)
+            Text(casperModel.take(15), fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = EvaColors.VoidBg)
+        }
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("MELCHIOR • 1", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = EvaColors.VoidBg)
+            Text(melchiorModel.take(15), fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = EvaColors.VoidBg)
         }
     }
 }
